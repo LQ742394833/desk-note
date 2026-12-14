@@ -1,0 +1,11 @@
+{
+  "id": "/",
+  "name": "桌面便签",
+  "short_name": "便签",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#10151f",
+  "theme_color": "#10151f",
+  "icons": []
+}

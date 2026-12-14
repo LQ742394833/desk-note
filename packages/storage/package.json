@@ -1,0 +1,9 @@
+{
+  "name": "@desk-note/storage",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@desk-note/types": "workspace:*" },
+  "devDependencies": { "typescript": "5.9.3" }
+}

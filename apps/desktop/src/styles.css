@@ -1,0 +1,65 @@
+:root { font-family: Inter, "Segoe UI", sans-serif; color: #e7eef7; background: #0f151d; font-synthesis: none; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 900px; background: linear-gradient(135deg, #101923, #172433 62%, #10251f); }
+button, input, textarea, select { font: inherit; }
+button { cursor: pointer; }
+.desktop-shell { min-height: 100vh; padding: 42px 52px; }
+.desktop-header { display: flex; justify-content: space-between; align-items: end; padding-bottom: 30px; border-bottom: 1px solid #293c50; }
+.eyebrow, .section-kicker { color: #6bb9a6; letter-spacing: .18em; font-size: 11px; margin: 0 0 9px; }
+h1 { font-size: 38px; letter-spacing: -.05em; margin: 0; }
+.subtitle, .header-actions { color: #8299ae; font-size: 13px; }
+.header-actions { display: flex; gap: 9px; align-items: center; }
+.connection-dot { width: 8px; height: 8px; border-radius: 50%; background: #55bd8c; }
+.connection-dot.failed { background: #e17c70; }
+.error-banner { color: #ffd4d0; background: #482526; border: 1px solid #8a4444; padding: 11px 15px; border-radius: 8px; }
+.repository-panel { border: 1px solid #31536b; background: rgba(17, 34, 48, .86); border-radius: 13px; padding: 16px; margin-top: 18px; }
+.repository-panel h2 { color: #e4eef6; font-size: 18px; margin: 0; }
+.security-note { color: #8eabc0; font-size: 12px; margin: 7px 0 0; }
+.repository-fields { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+.repository-fields label { color: #9fb5c8; font-size: 12px; }
+.repository-fields input { display: block; width: 100%; color: #edf4fa; background: #111f2c; border: 1px solid #35526a; border-radius: 7px; padding: 8px; margin-top: 5px; outline: 0; }
+.workspace { display: grid; grid-template-columns: 290px minmax(500px, 1fr); gap: 28px; padding-top: 28px; }
+.sidebar, .note-editor, .welcome { border: 1px solid #2b4055; background: rgba(15, 23, 33, .78); border-radius: 17px; }
+.sidebar { padding: 20px 17px; min-height: 670px; }
+.sidebar-heading, .group-title, .editor-top, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+h2 { font-size: 13px; color: #b2c6d9; margin: 0; }
+.sidebar-heading span, .group-title small { color: #7190aa; font-size: 12px; }
+.task-group + .task-group { margin-top: 24px; }
+.group-title { padding-bottom: 7px; color: #7890a6; font-size: 12px; }
+.task-item { width: 100%; display: grid; grid-template-columns: 8px 1fr; gap: 10px; text-align: left; border: 0; border-top: 1px solid #213346; background: transparent; color: #dce7f1; padding: 12px 2px; }
+.task-item.active { color: #7ed6b4; }
+.task-mark { width: 6px; height: 6px; background: #4a9db7; border-radius: 50%; margin-top: 5px; }
+.task-item strong, .task-item small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.task-item strong { font-size: 13px; }
+.task-item small { color: #738ba3; font-size: 11px; margin-top: 4px; }
+.startup-settings { border-top: 1px solid #293d50; margin-top: 28px; padding-top: 20px; }
+.startup-settings h2 { margin-bottom: 13px; }
+.startup-settings label { display: block; color: #9fb2c5; font-size: 12px; margin-bottom: 11px; }
+.startup-settings select { width: 100%; color: #e6edf4; background: #162331; border: 1px solid #30465b; padding: 8px; border-radius: 7px; }
+.small-button, .action-button { border: 0; border-radius: 7px; color: #effaf5; background: #294457; padding: 9px 13px; }
+.danger-button { border: 0; border-radius: 7px; color: #ffd7d3; background: #613239; padding: 9px 13px; }
+.small-button { margin-top: 10px; font-size: 12px; }
+.note-editor { padding: 30px 38px; min-height: 670px; }
+.task-key { color: #59748f; font-family: monospace; font-size: 10px; }
+.title-input, .body-input, .progress-editor textarea { width: 100%; border: 1px solid #30475c; background: #121d29; color: #edf5fc; border-radius: 8px; outline: none; }
+.title-input:focus, .body-input:focus, .progress-editor textarea:focus { border-color: #57b9a2; box-shadow: 0 0 0 3px rgba(87,185,162,.12); }
+.title-input { font-size: 26px; padding: 12px 14px; margin-top: 25px; }
+.body-input { min-height: 275px; resize: vertical; padding: 14px; margin-top: 17px; line-height: 1.7; }
+.length-counter { color: #66839e; font-size: 10px; display: block; text-align: right; margin-top: 4px; }
+.toolbar { justify-content: start; margin-top: 22px; }
+.action-button { padding: 10px 19px; }
+.action-button.accent { background: #bd7741; }
+.progress-editor { border-top: 1px solid #2b4055; margin-top: 27px; padding-top: 20px; }
+.progress-editor label { display: block; color: #adbed0; font-size: 12px; margin-bottom: 8px; }
+.progress-editor textarea { min-height: 70px; padding: 10px; resize: vertical; }
+.timeline { margin-top: 28px; }
+.timeline h2 { margin-bottom: 10px; }
+.timeline-row { display: grid; grid-template-columns: 95px 1fr; border-top: 1px solid #263a4d; padding: 10px 0; gap: 12px; }
+.timeline-row span { color: #6fb2c7; font-size: 11px; }
+.timeline-row p { margin: 0; color: #d5e2ee; white-space: pre-wrap; line-height: 1.5; font-size: 13px; }
+.muted { color: #698096; font-size: 12px; }
+.welcome { min-height: 670px; display: grid; place-content: center; text-align: center; color: #7f94a8; }
+.welcome-mark { color: #63c6a2; font-size: 42px; }
+.welcome h2 { margin: 15px 0 8px; color: #d8e7f2; font-size: 19px; }
+@media (max-width: 1100px) { body { min-width: 760px; } .desktop-shell { padding: 28px; } .workspace { grid-template-columns: 240px 1fr; } .note-editor { padding: 24px; } }
+@media (max-width: 900px) { .repository-fields { grid-template-columns: 1fr 1fr; } }
