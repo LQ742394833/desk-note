@@ -50,6 +50,12 @@ onMounted(async () => {
     autoStart.value = settings.autoStart
     if (settings.autoStart) await enableAutostart()
     else await disableAutostart()
+    const startupTask = settings.policy === 'selected'
+      ? tasks.value.find(task => settings.selectedTaskIds.includes(task.taskId))
+      : settings.policy === 'latest'
+        ? [...tasks.value].sort((left, right) => right.createdAt - left.createdAt)[0]
+        : tasks.value[0]
+    if (startupTask) selectTask(startupTask)
     status.value = '本机数据库已就绪'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '无法打开本地数据库'
