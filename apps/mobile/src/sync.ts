@@ -9,6 +9,12 @@ function taskPath(taskId: string): string {
   return `notes/v1/${taskId.slice(0, 2)}/${taskId}.md`
 }
 
+function taskIdFromPath(path: string): string | null {
+  const match = /^notes\/v1\/([0-9a-f]{2})\/([0-9a-f-]+)\.md$/.exec(path)
+  if (!match || !match[2].startsWith(match[1])) return null
+  return match[2]
+}
+
 function toBase64(source: string): string {
   const bytes = new TextEncoder().encode(source)
   let binary = ''
@@ -28,8 +34,10 @@ export async function syncMobileRepository(target: RepoTarget): Promise<MobileSy
   let uploaded = 0
   let downloaded = 0
   let conflicts = 0
+  const seenPaths = new Set<string>()
   for (const task of tasks) {
     const path = taskPath(task.taskId)
+    seenPaths.add(path)
     const item = remote.get(path)
     const replica = await loadReplica(task.taskId)
     const localSnapshot: LiveTask = { ...task, progress: await db.progress.where('taskId').equals(task.taskId).toArray() }
@@ -67,6 +75,17 @@ export async function syncMobileRepository(target: RepoTarget): Promise<MobileSy
     await applyRemoteSnapshot(merged.snapshot)
     await saveReplica({ taskId: task.taskId, baseSha: result.sha, base: merged.snapshot, dirty: false, conflict: null })
     uploaded++
+  }
+  for (const [path, remoteItem] of remote.entries()) {
+    if (seenPaths.has(path)) continue
+    const taskId = taskIdFromPath(path)
+    if (!taskId) continue
+    const remoteText = new TextDecoder('utf-8', { fatal: true }).decode(await client.getFile(path, remoteItem.sha))
+    const remoteSnapshot = await decodeTaskFile(remoteText)
+    if (remoteSnapshot.kind !== 'live' || remoteSnapshot.taskId !== taskId) continue
+    await applyRemoteSnapshot(remoteSnapshot)
+    await saveReplica({ taskId, baseSha: remoteItem.sha, base: remoteSnapshot, dirty: false, conflict: null })
+    downloaded++
   }
   return { uploaded, downloaded, conflicts, message: conflicts ? '同步完成，但有便签需要人工确认' : '同步完成' }
 }

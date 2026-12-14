@@ -8,6 +8,12 @@ function taskPath(taskId: string): string {
   return `notes/v1/${taskId.slice(0, 2)}/${taskId}.md`
 }
 
+function taskIdFromPath(path: string): string | null {
+  const match = /^notes\/v1\/([0-9a-f]{2})\/([0-9a-f-]+)\.md$/.exec(path)
+  if (!match || !match[2].startsWith(match[1])) return null
+  return match[2]
+}
+
 function toBase64(source: string): string {
   const bytes = new TextEncoder().encode(source)
   let binary = ''
@@ -28,8 +34,10 @@ export async function syncDesktopRepository(tasks: LiveTask[], target: RepoTarge
   let uploaded = 0
   let downloaded = 0
   let conflicts = 0
+  const seenPaths = new Set<string>()
   for (const [index, task] of tasks.entries()) {
     const path = taskPath(task.taskId)
+    seenPaths.add(path)
     const localText = await encodeTaskFile(task)
     const remoteItem = remote.get(path)
     if (!remoteItem) {
@@ -73,6 +81,18 @@ export async function syncDesktopRepository(tasks: LiveTask[], target: RepoTarge
       localStorage.setItem(baseKey(task.taskId), JSON.stringify(mergedTask))
       uploaded++
     }
+  }
+  for (const [path, remoteItem] of remote.entries()) {
+    if (seenPaths.has(path)) continue
+    const taskId = taskIdFromPath(path)
+    if (!taskId) continue
+    const remoteText = new TextDecoder('utf-8', { fatal: true }).decode(await client.getFile(path, remoteItem.sha))
+    const remoteSnapshot = await decodeTaskFile(remoteText)
+    if (remoteSnapshot.kind !== 'live' || remoteSnapshot.taskId !== taskId) continue
+    updated.push(remoteSnapshot)
+    localStorage.setItem(shaKey(taskId), remoteItem.sha)
+    localStorage.setItem(baseKey(taskId), JSON.stringify(remoteSnapshot))
+    downloaded++
   }
   return { tasks: updated, uploaded, downloaded, conflicts, message: conflicts ? '同步完成，但有便签需要人工确认' : '同步完成' }
 }
