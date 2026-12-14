@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { appendProgress, buildDailyView, completeTask, createId, createTask, editTask, formatLocalDay } from '@desk-note/core'
 import { parsePairingCode } from '@desk-note/sync'
 import type { Day, LiveTask, RepoTarget } from '@desk-note/types'
-import { db, loadMobileTasks, loadRepositoryTarget, saveMobileTask, saveRepositoryTarget, saveRepositoryToken } from './db'
+import { db, loadMobileTasks, loadRepositoryTarget, loadRepositoryToken, saveMobileTask, saveRepositoryTarget, saveRepositoryToken } from './db'
 import { syncMobileRepository } from './sync'
 
 const today = ref<Day>(formatLocalDay(new Date()))
@@ -19,6 +19,7 @@ const repoName = ref('')
 const repoBranch = ref('main')
 const repoToken = ref('')
 const pairingCode = ref('')
+const syncing = ref(false)
 
 const view = computed(() => buildDailyView(tasks.value, today.value))
 const selected = computed(() => tasks.value.find(task => task.taskId === selectedId.value) ?? null)
@@ -32,6 +33,13 @@ onMounted(async () => {
     repoBranch.value = target.branch
   }
   status.value = '已从本机读取，可离线使用'
+  window.addEventListener('online', handleOnline)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('online', handleOnline)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 
 function selectTask(task: LiveTask): void {
@@ -109,13 +117,25 @@ async function saveRepository(): Promise<void> {
 }
 
 async function syncNow(): Promise<void> {
+  if (syncing.value) return
+  syncing.value = true
   try {
     const report = await syncMobileRepository(currentTarget())
     tasks.value = await loadMobileTasks()
     status.value = `${report.message}，上传 ${report.uploaded}，下载 ${report.downloaded}，冲突 ${report.conflicts}`
   } catch (cause) {
     status.value = cause instanceof Error ? cause.message : '同步失败'
+  } finally {
+    syncing.value = false
   }
+}
+
+function handleOnline(): void {
+  if (repoOwner.value && repoName.value && repoBranch.value) void syncNow()
+}
+
+function handleVisibilityChange(): void {
+  if (document.visibilityState === 'visible') handleOnline()
 }
 
 function usePairingCode(): void {
