@@ -421,8 +421,10 @@ fn open_note(app: AppHandle, task_id: String) -> Result<(), String> {
     }
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
         .title("桌面便签")
-        .inner_size(380.0, 520.0)
+        .inner_size(360.0, 460.0)
+        .min_inner_size(300.0, 240.0)
         .resizable(true)
+        .always_on_top(false)
         .build()
         .map(|_| ())
         .map_err(|error| format!("打开独立便签失败: {error}"))
