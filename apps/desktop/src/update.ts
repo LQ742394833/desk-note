@@ -1,4 +1,5 @@
 import { check } from '@tauri-apps/plugin-updater'
+import { relaunch } from '@tauri-apps/plugin-process'
 
 export interface UpdateCheckResult {
   available: boolean
@@ -11,4 +12,12 @@ export async function checkForDesktopUpdate(): Promise<UpdateCheckResult> {
   const update = await check()
   if (!update) return { available: false, version: null, notes: null }
   return { available: true, version: update.version, notes: update.body ?? null }
+}
+
+/** 下载并安装已签名更新，安装完成后重启桌面客户端。 */
+export async function installDesktopUpdate(): Promise<void> {
+  const update = await check()
+  if (!update) throw new Error('当前没有可安装的更新')
+  await update.downloadAndInstall()
+  await relaunch()
 }

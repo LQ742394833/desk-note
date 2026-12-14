@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "桌面便签主窗口能力",
   "windows": ["main"],
-  "permissions": ["core:default", "updater:default"]
+  "permissions": ["core:default", "updater:default", "autostart:default", "process:default"]
 }

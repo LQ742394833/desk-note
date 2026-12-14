@@ -25,6 +25,12 @@ importers:
       '@tauri-apps/api':
         specifier: 2.13.0
         version: 2.13.0
+      '@tauri-apps/plugin-autostart':
+        specifier: 2.7.0
+        version: 2.7.0
+      '@tauri-apps/plugin-process':
+        specifier: 2.4.0
+        version: 2.4.0
       '@tauri-apps/plugin-updater':
         specifier: 2.14.1
         version: 2.14.1
@@ -538,6 +544,12 @@ packages:
     resolution: {integrity: sha512-vWZwWKQonYVj82KWxLXXfY4v6wao53t+yFaDvwe+widsox7UJ2yJlzM/RKPFRyjNABkg9RTG6m7QprmZuyHk7g==, tarball: https://hkzc-npm-registry.hysz.co/@tauri-apps%2fcli/-/cli-2.13.1.tgz}
     engines: {node: '>= 10'}
     hasBin: true
+
+  '@tauri-apps/plugin-autostart@2.7.0':
+    resolution: {integrity: sha512-4uRq+rqKSAh6MWAxgk6FnUPigc8VMG8eDVYTLk3A7OfKs9sLVwfeM8kbUvzjpabRQvyl4zd9tfzXBTrrtuprsA==, tarball: https://hkzc-npm-registry.hysz.co/@tauri-apps%2fplugin-autostart/-/plugin-autostart-2.7.0.tgz}
+
+  '@tauri-apps/plugin-process@2.4.0':
+    resolution: {integrity: sha512-GddrmsSLAYrLa/yTXlXK/YRDzUgYeeOnUXTbiyvJWkmI424RmDPD3FVLeqcon7rv6O6ZfhBilcrHWnSo7o6hIQ==, tarball: https://hkzc-npm-registry.hysz.co/@tauri-apps%2fplugin-process/-/plugin-process-2.4.0.tgz}
 
   '@tauri-apps/plugin-updater@2.14.1':
     resolution: {integrity: sha512-Hr7nlBm1wT6xbwzjZ/S36YULazu8MNlj5vvOwMl47fXI7HTa5Bjl1PbDEwVHaZTAKzE1VZsUy35UqnbrQxmYQw==, tarball: https://hkzc-npm-registry.hysz.co/@tauri-apps%2fplugin-updater/-/plugin-updater-2.14.1.tgz}
@@ -1106,6 +1118,14 @@ snapshots:
       '@tauri-apps/cli-win32-arm64-msvc': 2.13.1
       '@tauri-apps/cli-win32-ia32-msvc': 2.13.1
       '@tauri-apps/cli-win32-x64-msvc': 2.13.1
+
+  '@tauri-apps/plugin-autostart@2.7.0':
+    dependencies:
+      '@tauri-apps/api': 2.13.0
+
+  '@tauri-apps/plugin-process@2.4.0':
+    dependencies:
+      '@tauri-apps/api': 2.13.0
 
   '@tauri-apps/plugin-updater@2.14.1':
     dependencies:

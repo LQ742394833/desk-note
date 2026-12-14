@@ -2,9 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { createId, formatLocalDay } from '@desk-note/core'
 import type { DailyView, LiveTask, ProgressEntry, StartupPolicy } from '@desk-note/types'
+import { disable as disableAutostart, enable as enableAutostart } from '@tauri-apps/plugin-autostart'
 import { desktopApi } from './api'
 import { syncDesktopRepository } from './sync'
-import { checkForDesktopUpdate } from './update'
+import { checkForDesktopUpdate, installDesktopUpdate } from './update'
 
 const today = ref(formatLocalDay(new Date()))
 const tasks = ref<LiveTask[]>([])
@@ -47,6 +48,8 @@ onMounted(async () => {
     const settings = await desktopApi.getStartup()
     startupPolicy.value = settings.policy
     autoStart.value = settings.autoStart
+    if (settings.autoStart) await enableAutostart()
+    else await disableAutostart()
     status.value = '本机数据库已就绪'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '无法打开本地数据库'
@@ -111,6 +114,8 @@ async function deleteCurrent(): Promise<void> {
 async function saveStartup(): Promise<void> {
   try {
     await desktopApi.setStartup({ autoStart: autoStart.value, policy: startupPolicy.value, selectedTaskIds: selectedId.value ? [selectedId.value] : [] })
+    if (autoStart.value) await enableAutostart()
+    else await disableAutostart()
     status.value = '开机显示设置已保存'
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '开机设置失败' }
 }
@@ -137,7 +142,17 @@ async function syncRepository(): Promise<void> {
 async function checkUpdate(): Promise<void> {
   try {
     const result = await checkForDesktopUpdate()
-    status.value = result.available ? `发现新版本 ${result.version}，请在更新面板确认安装` : '当前已经是最新版本'
+    if (!result.available) {
+      status.value = '当前已经是最新版本'
+      return
+    }
+    const notes = result.notes ? `\n\n更新说明：${result.notes}` : ''
+    if (!window.confirm(`发现新版本 ${result.version}，现在下载并安装吗？${notes}`)) {
+      status.value = `发现新版本 ${result.version}，已稍后安装`
+      return
+    }
+    status.value = `正在下载 ${result.version}`
+    await installDesktopUpdate()
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '更新检查失败' }
 }
 </script>
