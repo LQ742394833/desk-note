@@ -22,7 +22,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "<发布前替换为更新公钥>",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA1MTE0QTc0RkM0Qzk5MDYKUldRR21VejhkRW9SQmQxc3M3TUJvL2lDRXAwb043bXpSdWtPZ1BMa2l0SHNEQVI4bUNpSm0yK0gK",
       "endpoints": ["https://github.com/LQ742394833/desk-note/releases/latest/download/latest.json"]
     }
   }
