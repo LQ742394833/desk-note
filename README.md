@@ -29,6 +29,8 @@ Windows 客户端需要 Visual Studio C++ Build Tools、Windows SDK、WebView2 �
 pnpm --filter @desk-note/desktop tauri dev
 ```
 
+Windows 发布工作流见 [GitHub Actions 发布流程](docs/技术方案/14-GitHub%20Actions发布流程.md)。工作流会在版本标签触发后构建 NSIS 安装包并创建 GitHub Release 草稿，发布前需要配置 Tauri 更新签名密钥。
+
 ## 凭据约束
 
 Gitee Token 只在运行时输入。手机端使用 Web Crypto 加密后保存到 IndexedDB，Windows 端当前仅在本次运行内存中使用，后续接入 DPAPI 后再支持安全持久化。仓库、源码、日志和更新包中不得出现 Token、密码或签名私钥。
