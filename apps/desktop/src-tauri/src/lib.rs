@@ -356,7 +356,7 @@ fn list_day(state: State<'_, AppState>, day: String) -> Result<serde_json::Value
             || task
                 .completed_day
                 .as_deref()
-                .is_some_and(|completed| completed < day)
+                .is_some_and(|completed| completed < day.as_str())
         {
             continue;
         }
