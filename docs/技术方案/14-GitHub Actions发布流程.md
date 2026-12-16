@@ -51,10 +51,10 @@ pnpm.cmd tauri signer generate -w $keyPath
 ```powershell
 Set-Location -LiteralPath 'D:\workspace\desk-note'
 git.exe add apps/desktop/src-tauri/tauri.conf.json apps/desktop/package.json apps/desktop/src-tauri/Cargo.toml
-git.exe commit -m 'release: 发布 Desk Note 0.2.0'
-git.exe tag app-v0.2.0
+git.exe commit -m 'release: 发布 Desk Note 0.2.1'
+git.exe tag app-v0.2.1
 git.exe push origin master
-git.exe push origin app-v0.2.0
+git.exe push origin app-v0.2.1
 ```
 
 4. 在 Actions 页面等待工作流完成。

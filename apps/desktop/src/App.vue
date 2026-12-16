@@ -15,6 +15,9 @@ const noteTaskId = currentWindowLabel.startsWith('note-') ? currentWindowLabel.s
 const isNoteWindow = computed(() => noteTaskId !== null)
 
 type SaveState = 'saved' | 'dirty' | 'saving' | 'conflict' | 'error'
+type FontScale = 'small' | 'medium' | 'large'
+
+const FONT_SCALE_STORAGE_KEY = 'desk-note.font-scale'
 
 const today = ref(formatLocalDay(new Date()))
 const tasks = ref<LiveTask[]>([])
@@ -41,8 +44,11 @@ const repoName = ref('')
 const repoBranch = ref('main')
 const repoToken = ref('')
 const syncing = ref(false)
+const syncError = ref(false)
+const syncCompleted = ref(false)
 const conflictDraft = ref<{ localTitle: string; localBody: string; remote: LiveTask } | null>(null)
 const systemTheme = ref<'light' | 'dark'>('light')
+const fontScale = ref<FontScale>('medium')
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let suppressAutosave = false
 let themeMediaQuery: MediaQueryList | null = null
@@ -67,6 +73,14 @@ const filteredTaskGroups = computed(() => {
   return taskGroups.value.map(group => ({ ...group, tasks: group.tasks.filter(task => `${task.title}\n${task.body}`.toLowerCase().includes(query)) })).filter(group => group.tasks.length)
 })
 const saveStateLabel = computed(() => ({ saved: '已保存', dirty: '待保存', saving: '保存中', conflict: '需要确认', error: '保存失败' }[saveState.value]))
+const gitSyncState = computed(() => {
+  if (syncing.value) return { label: 'Git 同步中', detail: '正在交换便签数据', tone: 'syncing' }
+  if (syncError.value) return { label: 'Git 同步失败', detail: '打开设置查看原因', tone: 'error' }
+  if (!repoOwner.value.trim() || !repoName.value.trim() || !repoToken.value.trim()) return { label: 'Git 未配置', detail: '在设置中连接仓库', tone: 'pending' }
+  if (syncCompleted.value) return { label: 'Git 已同步', detail: '刚刚完成同步', tone: 'ready' }
+  return { label: 'Git 已就绪', detail: '点击右侧按钮立即同步', tone: 'ready' }
+})
+const localStateLabel = computed(() => errorMessage.value ? '需要处理' : '本机可用')
 
 /** 将异常转换为可展示的中文消息，避免吞掉底层失败原因。 */
 function messageFromCause(cause: unknown, fallback: string): string {
@@ -260,11 +274,13 @@ async function closeCurrentWindow(): Promise<void> {
 async function syncRepository(): Promise<void> {
   if (syncing.value) return
   if (!repoOwner.value.trim() || !repoName.value.trim() || !repoBranch.value.trim() || !repoToken.value.trim()) {
+    syncError.value = false
     errorMessage.value = '请先在设置中填写 Gitee 仓库和本次同步 Token'
     settingsOpen.value = true
     return
   }
   syncing.value = true
+  syncError.value = false
   try {
     const report = await syncDesktopRepository(tasks.value, { owner: repoOwner.value.trim(), repo: repoName.value.trim(), branch: repoBranch.value.trim() }, repoToken.value.trim())
     tasks.value = report.tasks
@@ -273,8 +289,10 @@ async function syncRepository(): Promise<void> {
       if (current) selectTask(current)
     }
     status.value = `${report.message}，上传 ${report.uploaded}，下载 ${report.downloaded}，冲突 ${report.conflicts}`
+    syncCompleted.value = true
     errorMessage.value = ''
   } catch (cause) {
+    syncError.value = true
     errorMessage.value = messageFromCause(cause, '同步失败')
   } finally {
     syncing.value = false
@@ -305,6 +323,12 @@ function setupSystemTheme(): void {
   themeMediaQuery.addEventListener('change', themeChangeHandler)
 }
 
+/** 将界面字号偏好应用到根节点，并保存到当前设备。 */
+function applyFontScale(value: FontScale): void {
+  document.documentElement.dataset.fontScale = value
+  localStorage.setItem(FONT_SCALE_STORAGE_KEY, value)
+}
+
 function openSearch(): void {
   searchOpen.value = true
   nextTick(() => searchGlobalInput.value?.focus())
@@ -332,8 +356,13 @@ watch([titleDraft, bodyDraft], () => {
   saveTimer = setTimeout(() => void saveCurrent('auto'), 800)
 }, { flush: 'sync' })
 
+watch(fontScale, value => applyFontScale(value))
+
 onMounted(() => {
   setupSystemTheme()
+  const storedFontScale = localStorage.getItem(FONT_SCALE_STORAGE_KEY)
+  if (storedFontScale === 'small' || storedFontScale === 'medium' || storedFontScale === 'large') fontScale.value = storedFontScale
+  applyFontScale(fontScale.value)
   document.addEventListener('keydown', handleGlobalKeydown)
   void loadInitialData()
 })
@@ -379,14 +408,14 @@ onBeforeUnmount(() => {
           <section v-for="group in filteredTaskGroups" :key="group.title" class="task-group"><div class="group-heading"><span>{{ group.title }}</span><strong>{{ group.tasks.length }}</strong></div><button v-for="task in group.tasks" :key="task.taskId" class="task-row" :class="{ active: task.taskId === selectedId }" @click="selectTask(task)"><i></i><span><strong>{{ task.title }}</strong><small>{{ task.body.replace(/[#*`]/g, '').slice(0, 58) || '点击开始记录' }}</small></span></button></section>
           <p v-if="!filteredTaskGroups.length" class="empty-copy">没有匹配的便签</p>
         </div>
-        <div class="sidebar-footer"><button class="settings-trigger" aria-label="打开设置" @click="settingsOpen = true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8 3.8-2.1-.7a6.2 6.2 0 0 0-.6-1.4l1-2-1.8-1.8-2 1a6.2 6.2 0 0 0-1.4-.6L12.4 4h-2.8l-.7 2.1a6.2 6.2 0 0 0-1.4.6l-2-1-1.8 1.8 1 2a6.2 6.2 0 0 0-.6 1.4L2 12v2.8l2.1.7c.1.5.4 1 .6 1.4l-1 2 1.8 1.8 2-1c.4.3.9.5 1.4.6l.7 2.1h2.8l.7-2.1c.5-.1 1-.4 1.4-.6l2 1 1.8-1.8-1-2c.3-.4.5-.9.6-1.4l2.1-.7V12Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>设置</span></button><span class="shortcut-hint">⌘/Ctrl K 搜索</span></div>
+        <div class="sidebar-footer"><section class="status-card" aria-label="应用状态"><div class="status-card-head"><span class="status-card-title">设备状态</span><button class="status-card-settings" aria-label="打开设置" @click="settingsOpen = true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8 3.8-2.1-.7a6.2 6.2 0 0 0-.6-1.4l1-2-1.8-1.8-2 1a6.2 6.2 0 0 0-1.4-.6L12.4 4h-2.8l-.7 2.1a6.2 6.2 0 0 0-1.4.6l-2-1-1.8 1.8 1 2a6.2 6.2 0 0 0-.6 1.4L2 12v2.8l2.1.7c.1.5.4 1 .6 1.4l-1 2 1.8 1.8 2-1c.4.3.9.5 1.4.6l.7 2.1h2.8l.7-2.1c.5-.1 1-.4 1.4-.6l2 1 1.8-1.8-1-2c.3-.4.5-1 .6-1.4l2.1-.7V12Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div><div class="status-card-row"><span class="status-icon status-icon-accent">⌁</span><span class="status-copy"><strong>手机访问</strong><small>PWA 可独立离线使用</small></span></div><div class="status-card-row"><span class="status-dot" :class="`status-dot-${gitSyncState.tone}`"></span><span class="status-copy"><strong>{{ gitSyncState.label }}</strong><small>{{ gitSyncState.detail }}</small></span><button class="status-sync-action" aria-label="立即同步" @click="syncRepository">↻</button></div><div class="status-card-location" :title="status"><span><i></i>{{ localStateLabel }}</span><small>{{ status }}</small></div></section></div>
       </aside>
 
       <article v-if="selected" class="note-editor-card"><div class="editor-heading"><span class="eyebrow">TASK NOTE</span><span class="save-state" :class="saveState">{{ saveStateLabel }}</span></div><div class="editor-meta"><span>{{ currentTaskStatus }}</span><small>{{ selected.taskId.slice(0, 8) }}</small></div><input v-model="titleDraft" class="title-input" maxlength="200" aria-label="便签标题" /><div class="counter">{{ titleDraft.length }}/200</div><textarea v-model="bodyDraft" class="body-input" maxlength="65536" aria-label="Markdown 正文" placeholder="用 Markdown 记录今天的工作..." /><div class="counter">{{ bodyDraft.length }}/65536</div><div class="editor-actions"><button class="primary-button" @click="saveCurrent('manual')">保存</button><button v-if="!selected.completedAt" class="complete-button" @click="completeCurrent">完成任务</button><span class="action-spacer"></span><button class="secondary-button" @click="setNoteMode('desktop')">固定到桌面</button><button class="secondary-button" @click="setNoteMode('topmost')">固定到顶层</button><button class="danger-button" @click="deleteCurrent">删除</button></div><div v-if="conflictDraft" class="conflict-card"><strong>检测到并发修改</strong><p>两端同时编辑且内容无法自动合并，请手动选择。</p><button class="primary-button" @click="keepLocalConflict">保留本地</button><button class="secondary-button" @click="useRemoteConflict">采用远端</button></div></article>
       <article v-else class="empty-editor"><svg class="empty-core" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="#0d1b2a"/><circle cx="24" cy="24" r="8" fill="#4ed8d2"/></svg><strong>选择一条便签开始工作</strong><p>本机保存优先，断网时也可以继续记录。</p></article>
     </section>
 
-    <div v-if="settingsOpen" class="drawer-backdrop" @click.self="settingsOpen = false"><aside class="settings-drawer"><header><div><p class="eyebrow">DESK NOTE / SETTINGS</p><h2>设置</h2></div><button class="icon-button" aria-label="关闭设置" @click="settingsOpen = false">×</button></header><section class="settings-section"><h3>外观</h3><div class="setting-row"><span><strong>跟随系统主题</strong><small>当前为 {{ systemTheme === 'dark' ? '深色' : '浅色' }}模式</small></span><span class="setting-badge">已启用</span></div></section><section class="settings-section"><h3>数据与同步</h3><label>仓库所有者<input v-model="repoOwner" maxlength="100" placeholder="Gitee 用户名" /></label><label>仓库名称<input v-model="repoName" maxlength="100" placeholder="desk-note-data" /></label><label>分支<input v-model="repoBranch" maxlength="255" placeholder="main" /></label><label>本次同步 Token<input v-model="repoToken" type="password" autocomplete="off" placeholder="仅保存在内存中" /></label><button class="drawer-button" @click="syncRepository">{{ syncing ? '同步中…' : '立即同步' }}</button></section><section class="settings-section"><h3>启动行为</h3><label class="check-row"><input v-model="autoStart" type="checkbox" />登录 Windows 后启动</label><label>启动显示<select v-model="startupPolicy"><option value="all">全部便签</option><option value="latest">最新一个</option><option value="selected">指定便签</option></select></label><label v-if="startupPolicy === 'selected'">指定便签<select v-model="startupSelectedTaskId"><option value="">请选择便签</option><option v-for="task in tasks" :key="task.taskId" :value="task.taskId">{{ task.title }}</option></select></label><button class="drawer-button" @click="saveStartup">保存启动设置</button></section><section class="settings-section"><h3>应用更新</h3><p class="setting-note">当前版本 0.2.0，更新由 GitHub Releases 提供。</p><button class="drawer-button" @click="checkUpdate">检查更新</button></section></aside></div>
+    <Transition name="drawer"><div v-if="settingsOpen" class="drawer-backdrop" @click.self="settingsOpen = false"><aside class="settings-drawer"><header><div><p class="eyebrow">DESK NOTE / SETTINGS</p><h2>设置</h2></div><button class="icon-button" aria-label="关闭设置" @click="settingsOpen = false">×</button></header><section class="settings-section"><h3>外观</h3><div class="setting-row"><span><strong>跟随系统主题</strong><small>当前为 {{ systemTheme === 'dark' ? '深色' : '浅色' }}模式</small></span><span class="setting-badge">已启用</span></div><label>界面字号<select v-model="fontScale"><option value="small">小号</option><option value="medium">标准</option><option value="large">大号</option></select></label></section><section class="settings-section"><h3>数据与同步</h3><label>仓库所有者<input v-model="repoOwner" maxlength="100" placeholder="Gitee 用户名" /></label><label>仓库名称<input v-model="repoName" maxlength="100" placeholder="desk-note-data" /></label><label>分支<input v-model="repoBranch" maxlength="255" placeholder="main" /></label><label>本次同步 Token<input v-model="repoToken" type="password" autocomplete="off" placeholder="仅保存在内存中" /></label><button class="drawer-button" @click="syncRepository">{{ syncing ? '同步中…' : '立即同步' }}</button></section><section class="settings-section"><h3>启动行为</h3><label class="check-row"><input v-model="autoStart" type="checkbox" />登录 Windows 后启动</label><label>启动显示<select v-model="startupPolicy"><option value="all">全部便签</option><option value="latest">最新一个</option><option value="selected">指定便签</option></select></label><label v-if="startupPolicy === 'selected'">指定便签<select v-model="startupSelectedTaskId"><option value="">请选择便签</option><option v-for="task in tasks" :key="task.taskId" :value="task.taskId">{{ task.title }}</option></select></label><button class="drawer-button" @click="saveStartup">保存启动设置</button></section><section class="settings-section"><h3>应用更新</h3><p class="setting-note">当前版本 0.2.1，更新由 GitHub Releases 提供。</p><button class="drawer-button" @click="checkUpdate">检查更新</button></section></aside></div></Transition>
 
     <div v-if="searchOpen" class="search-overlay" @click.self="closeSearch"><section class="search-modal"><header class="search-modal-header"><input ref="searchGlobalInput" v-model="searchQuery" maxlength="200" placeholder="搜索标题或正文" /><button class="icon-button" aria-label="关闭搜索" @click="closeSearch">×</button></header><div class="search-results"><section v-for="group in filteredTaskGroups" :key="group.title" class="search-group"><h3>{{ group.title }}</h3><button v-for="task in group.tasks" :key="task.taskId" @click="selectTask(task); closeSearch()"><strong>{{ task.title }}</strong><span>{{ task.body.replace(/[#*`]/g, '').slice(0, 100) || '暂无正文' }}</span></button></section><p v-if="!filteredTaskGroups.length" class="empty-copy">没有匹配结果</p></div></section></div>
   </main>
