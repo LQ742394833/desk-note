@@ -1,4 +1,4 @@
-import type { ConflictRecord, LiveTask, ProgressEntry, TaskSnapshot } from '@desk-note/types'
+import type { ConflictRecord, LiveTask, TaskSnapshot } from '@desk-note/types'
 
 export type MergeResult = { kind: 'merged'; snapshot: TaskSnapshot } | { kind: 'conflict'; conflict: ConflictRecord }
 
@@ -28,8 +28,7 @@ export function mergeSnapshots(base: TaskSnapshot | null, local: TaskSnapshot, r
         body: body.value,
         completedAt: completedAt.value as number | null,
         completedDay: completedDay.value as string | null,
-        updatedAt: Math.max(local.updatedAt, remote.updatedAt),
-        progress: mergeProgress(local.progress, remote.progress)
+        updatedAt: Math.max(local.updatedAt, remote.updatedAt)
       }
     }
   }
@@ -59,16 +58,6 @@ function mergeLines(base: string, local: string, remote: string): { kind: 'value
     return merged.every(line => line !== null) ? { kind: 'value', value: merged.join('\n') } : { kind: 'conflict' }
   }
   return { kind: 'conflict' }
-}
-
-function mergeProgress(local: ProgressEntry[], remote: ProgressEntry[]): ProgressEntry[] {
-  const result = new Map<string, ProgressEntry>()
-  for (const entry of [...local, ...remote]) {
-    const previous = result.get(entry.entryId)
-    if (!previous) result.set(entry.entryId, entry)
-    else if (JSON.stringify(previous) !== JSON.stringify(entry)) throw new Error('相同进度标识内容不同，不能自动合并')
-  }
-  return [...result.values()].sort((left, right) => left.recordedAt - right.recordedAt || left.entryId.localeCompare(right.entryId))
 }
 
 function sameSnapshot(left: TaskSnapshot, right: TaskSnapshot): boolean {

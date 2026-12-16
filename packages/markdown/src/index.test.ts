@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { decodeTaskFile, encodeTaskFile } from './index'
 
 describe('Markdown 文件格式', () => {
-  it('正文包含工作进度标题时仍能逐字节恢复', async () => {
+  it('正文包含旧版工作进度标题时仍能恢复正文并丢弃进度', async () => {
     const task = {
       kind: 'live' as const,
       taskId: '00000000-0000-4000-8000-000000000001',
@@ -12,11 +12,11 @@ describe('Markdown 文件格式', () => {
       createdDay: '2026-12-14',
       updatedAt: 1797211801000,
       completedAt: null,
-      completedDay: null,
-      progress: [{ entryId: '00000000-0000-4000-8000-000000000002', recordedAt: 1, workDay: '2026-12-14', text: '完成接口联调' }]
+      completedDay: null
     }
     const encoded = await encodeTaskFile(task)
-    const decoded = await decodeTaskFile(encoded)
+    const legacy = `${encoded}\n\n## 工作进度\n\n- 2026-12-14 完成接口联调\n`
+    const decoded = await decodeTaskFile(legacy)
     expect(decoded).toEqual(task)
   })
 
@@ -25,7 +25,7 @@ describe('Markdown 文件格式', () => {
       kind: 'live' as const,
       taskId: '00000000-0000-4000-8000-000000000001',
       title: '2026-12-14', body: '', createdAt: 1, createdDay: '2026-12-14', updatedAt: 1,
-      completedAt: null, completedDay: null, progress: []
+      completedAt: null, completedDay: null
     }
     const encoded = await encodeTaskFile(task)
     await expect(decodeTaskFile(encoded.replace('## 便签正文', '## 便签正文修改'))).rejects.toThrow()

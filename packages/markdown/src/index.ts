@@ -1,4 +1,4 @@
-import type { DeletedTask, LiveTask, ProgressEntry, TaskSnapshot } from '@desk-note/types'
+import type { DeletedTask, LiveTask, TaskSnapshot } from '@desk-note/types'
 
 const PREFIX = '<!--desk-note-v1:'
 const SUFFIX = '-->'
@@ -15,7 +15,6 @@ interface LiveMetadata {
   completedDay: string | null
   bodyBytes: number
   bodyHash: string
-  progress: ProgressEntry[]
 }
 
 interface DeletedMetadata {
@@ -42,13 +41,11 @@ export async function encodeTaskFile(snapshot: TaskSnapshot): Promise<string> {
     completedAt: snapshot.completedAt,
     completedDay: snapshot.completedDay,
     bodyBytes,
-    bodyHash: await sha256(snapshot.body),
-    progress: snapshot.progress
+    bodyHash: await sha256(snapshot.body)
   }
   const prefix = `${PREFIX}${encodeBase64(JSON.stringify(metadata))}${SUFFIX}\n`
   const header = buildLiveHeader(snapshot)
-  const progress = buildProgressSection(snapshot.progress)
-  return `${prefix}${header}${snapshot.body}${progress}`
+  return `${prefix}${header}${snapshot.body}`
 }
 
 /** 严格解码版本文件，遇到未知版本、非法字节或摘要不匹配时直接失败。 */
@@ -76,9 +73,8 @@ export async function decodeTaskFile(source: string): Promise<TaskSnapshot> {
   const body = new TextDecoder('utf-8', { fatal: true }).decode(sourceBytes.slice(bodyStartBytes, bodyEndBytes))
   if (new TextEncoder().encode(body).byteLength !== liveMetadata.bodyBytes) throw new Error('正文字节长度不匹配')
   if (await sha256(body) !== liveMetadata.bodyHash) throw new Error('正文摘要不匹配')
-  const progressSource = new TextDecoder('utf-8', { fatal: true }).decode(sourceBytes.slice(bodyEndBytes))
-  const expectedProgress = buildProgressSection(liveMetadata.progress)
-  if (progressSource !== expectedProgress) throw new Error('进度时间轴格式不匹配')
+  const legacySuffix = new TextDecoder('utf-8', { fatal: true }).decode(sourceBytes.slice(bodyEndBytes))
+  if (legacySuffix && !legacySuffix.startsWith('\n\n## 工作进度\n\n')) throw new Error('便签文件尾部格式无效')
   return {
     kind: 'live',
     taskId: liveMetadata.taskId,
@@ -88,8 +84,7 @@ export async function decodeTaskFile(source: string): Promise<TaskSnapshot> {
     createdDay: liveMetadata.createdDay,
     updatedAt: liveMetadata.updatedAt,
     completedAt: liveMetadata.completedAt,
-    completedDay: liveMetadata.completedDay,
-    progress: liveMetadata.progress
+    completedDay: liveMetadata.completedDay
   }
 }
 
@@ -121,11 +116,6 @@ function buildLiveHeaderFromMetadata(metadata: Pick<LiveMetadata, 'title' | 'cre
   const status = metadata.completedAt === null ? '未完成' : '已完成'
   const completedLine = metadata.completedAt === null ? '' : `- 完成日 ${metadata.completedDay}\n`
   return `# ${escapeDisplay(metadata.title)}\n\n- 创建日 ${metadata.createdDay}\n- 状态 ${status}\n${completedLine}- 任务标识 ${metadata.taskId}\n\n## 便签正文\n\n`
-}
-
-function buildProgressSection(progress: ProgressEntry[]): string {
-  const rows = progress.length === 0 ? '暂无进度\n' : progress.map(item => `- ${item.workDay} ${escapeDisplay(item.text)}\n`).join('')
-  return `\n\n## 工作进度\n\n${rows}`
 }
 
 function escapeDisplay(value: string): string {

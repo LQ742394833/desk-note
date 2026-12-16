@@ -4,16 +4,8 @@ export type Millis = number
 /** 本地公历工作日，格式固定为 yyyy-MM-dd。 */
 export type Day = string
 
-/** 任务和进度的不可变标识。 */
+/** 任务的不可变标识。 */
 export type Id = string
-
-/** 一条按天追加的工作进度。 */
-export interface ProgressEntry {
-  entryId: Id
-  recordedAt: Millis
-  workDay: Day
-  text: string
-}
 
 /** 完成时间和完成日期必须成对存在。 */
 export type Completion =
@@ -31,7 +23,6 @@ export type LiveTask = {
   updatedAt: Millis
   completedAt: Millis | null
   completedDay: Day | null
-  progress: ProgressEntry[]
 }
 
 /** 删除传播所需的最小快照。 */

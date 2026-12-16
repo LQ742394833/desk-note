@@ -22,13 +22,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   completed_day TEXT,
   deleted_at INTEGER
 );
-CREATE TABLE IF NOT EXISTS progress (
-  entry_id TEXT PRIMARY KEY NOT NULL,
-  task_id TEXT NOT NULL REFERENCES tasks(task_id),
-  recorded_at INTEGER NOT NULL,
-  work_day TEXT NOT NULL,
-  text TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS startup (
   singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
   auto_start INTEGER NOT NULL,
@@ -48,15 +41,6 @@ struct AppState {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
-pub struct ProgressEntry {
-    pub entry_id: String,
-    pub recorded_at: i64,
-    pub work_day: String,
-    pub text: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
 pub struct LiveTask {
     pub kind: String,
     pub task_id: String,
@@ -67,7 +51,6 @@ pub struct LiveTask {
     pub updated_at: i64,
     pub completed_at: Option<i64>,
     pub completed_day: Option<String>,
-    pub progress: Vec<ProgressEntry>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -118,23 +101,11 @@ fn open_database(path: PathBuf) -> Result<Connection, String> {
     connection
         .execute_batch(SCHEMA)
         .map_err(|error| format!("初始化数据库失败: {error}"))?;
+    // MAIN: 用户已确认移除工作进度，启动时永久清理旧表，避免历史进度继续被读取或同步。
+    connection
+        .execute_batch("DROP TABLE IF EXISTS progress;")
+        .map_err(|error| format!("清理历史工作进度失败: {error}"))?;
     Ok(connection)
-}
-
-fn read_progress(connection: &Connection, task_id: &str) -> Result<Vec<ProgressEntry>, String> {
-    let mut statement = connection.prepare("SELECT entry_id, recorded_at, work_day, text FROM progress WHERE task_id = ? ORDER BY recorded_at, entry_id").map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([task_id], |row| {
-            Ok(ProgressEntry {
-                entry_id: row.get(0)?,
-                recorded_at: row.get(1)?,
-                work_day: row.get(2)?,
-                text: row.get(3)?,
-            })
-        })
-        .map_err(|error| error.to_string())?;
-    rows.map(|row| row.map_err(|error| error.to_string()))
-        .collect()
 }
 
 fn read_task(connection: &Connection, task_id: &str) -> Result<Option<LiveTask>, String> {
@@ -168,7 +139,6 @@ fn read_task(connection: &Connection, task_id: &str) -> Result<Option<LiveTask>,
         updated_at,
         completed_at,
         completed_day,
-        progress: read_progress(connection, &task_id)?,
     }))
 }
 
@@ -255,44 +225,6 @@ fn save_task(
 }
 
 #[tauri::command]
-fn append_progress(
-    state: State<'_, AppState>,
-    task_id: String,
-    entry: ProgressEntry,
-    expected_rev: i64,
-) -> Result<TaskRecord, String> {
-    if entry.text.trim().is_empty() || entry.text.chars().count() > 2000 {
-        return Err("进度不能为空且最多 2000 个长度单位".to_string());
-    }
-    let connection = state
-        .connection
-        .lock()
-        .map_err(|_| "数据库锁异常".to_string())?;
-    let transaction = connection
-        .unchecked_transaction()
-        .map_err(|error| error.to_string())?;
-    let current: i64 = transaction
-        .query_row(
-            "SELECT updated_at FROM tasks WHERE task_id = ? AND kind = 'live'",
-            [&task_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    if current != expected_rev {
-        return Err("任务已被其他窗口修改，请重新读取".to_string());
-    }
-    transaction.execute("INSERT OR IGNORE INTO progress(entry_id, task_id, recorded_at, work_day, text) VALUES (?, ?, ?, ?, ?)", params![entry.entry_id, task_id, entry.recorded_at, entry.work_day, entry.text]).map_err(|error| error.to_string())?;
-    transaction
-        .execute(
-            "UPDATE tasks SET updated_at = ? WHERE task_id = ?",
-            params![now_millis(), task_id],
-        )
-        .map_err(|error| error.to_string())?;
-    transaction.commit().map_err(|error| error.to_string())?;
-    read_record(&connection, &task_id)
-}
-
-#[tauri::command]
 fn complete_task(
     state: State<'_, AppState>,
     task_id: String,
@@ -339,9 +271,6 @@ fn delete_task(
         return Err("任务已被其他窗口修改，请重新读取".to_string());
     }
     connection.execute("UPDATE tasks SET kind = 'deleted', title = NULL, body = NULL, deleted_at = ?, updated_at = NULL, created_at = NULL, created_day = NULL, completed_at = NULL, completed_day = NULL WHERE task_id = ?", params![now_millis(), task_id]).map_err(|error| error.to_string())?;
-    connection
-        .execute("DELETE FROM progress WHERE task_id = ?", [&task_id])
-        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -490,7 +419,6 @@ pub fn run() {
             list_tasks,
             list_day,
             save_task,
-            append_progress,
             complete_task,
             delete_task,
             get_startup_settings,

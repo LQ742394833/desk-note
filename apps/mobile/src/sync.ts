@@ -40,7 +40,7 @@ export async function syncMobileRepository(target: RepoTarget): Promise<MobileSy
     seenPaths.add(path)
     const item = remote.get(path)
     const replica = await loadReplica(task.taskId)
-    const localSnapshot: LiveTask = { ...task, progress: await db.progress.where('taskId').equals(task.taskId).toArray() }
+    const localSnapshot: LiveTask = task
     const encoded = await encodeTaskFile(localSnapshot)
     if (!item) {
       const result = await client.createFile(path, toBase64(encoded), `更新便签 ${task.taskId}`)
@@ -93,12 +93,9 @@ export async function syncMobileRepository(target: RepoTarget): Promise<MobileSy
 async function applyRemoteSnapshot(snapshot: TaskSnapshot): Promise<void> {
   if (snapshot.kind === 'deleted') {
     await db.tasks.delete(snapshot.taskId)
-    await db.progress.where('taskId').equals(snapshot.taskId).delete()
     return
   }
-  await db.transaction('rw', db.tasks, db.progress, async () => {
-    await db.tasks.put({ ...snapshot, progress: [] })
-    await db.progress.where('taskId').equals(snapshot.taskId).delete()
-    if (snapshot.progress.length) await db.progress.bulkPut(snapshot.progress.map(entry => ({ ...entry, taskId: snapshot.taskId })))
+  await db.transaction('rw', db.tasks, async () => {
+    await db.tasks.put(snapshot)
   })
 }

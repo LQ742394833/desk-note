@@ -1,4 +1,4 @@
-import type { DailyView, Day, Id, LiveTask, Millis, ProgressEntry, TaskSnapshot } from '@desk-note/types'
+import type { DailyView, Day, Id, LiveTask, Millis, TaskSnapshot } from '@desk-note/types'
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
@@ -24,12 +24,9 @@ export function createId(): Id {
 }
 
 /** 业务层统一约束用户输入长度，长度单位与文档保持为 UTF-16 代码单元。 */
-export function validateTextLengths(title: string, body: string, progressText?: string): void {
+export function validateTextLengths(title: string, body: string): void {
   if (!title.trim() || title.length > 200) throw new Error('标题不能为空且最多 200 个长度单位')
   if (body.length > 65536) throw new Error('正文最多 65536 个长度单位')
-  if (progressText !== undefined && (!progressText.trim() || progressText.length > 2000)) {
-    throw new Error('进度不能为空且最多 2000 个长度单位')
-  }
 }
 
 /** 创建任务时仅初始化一次日期标题，后续打开不得重新覆盖用户标题。 */
@@ -45,8 +42,7 @@ export function createTask(now: Date, body = ''): LiveTask {
     createdDay,
     updatedAt: createdAt,
     completedAt: null,
-    completedDay: null,
-    progress: []
+    completedDay: null
   }
 }
 
@@ -60,26 +56,14 @@ export function classifyDailyTask(task: LiveTask, day: Day): keyof Pick<DailyVie
   return null
 }
 
-/** 构造每日视图，进度只按工作日筛选，任务本身不会被复制。 */
+/** 构造每日视图，任务本身不会被复制。 */
 export function buildDailyView(tasks: LiveTask[], day: Day): DailyView {
   const view: DailyView = { day, carried: [], new: [], done: [] }
   for (const task of tasks) {
     const section = classifyDailyTask(task, day)
-    if (section) view[section].push({ ...task, progress: task.progress.filter(entry => entry.workDay === day) })
+    if (section) view[section].push(task)
   }
   return view
-}
-
-/** 追加一条进度，重试使用相同 entryId 时保持幂等。 */
-export function appendProgress(task: LiveTask, entry: ProgressEntry, now: Millis): LiveTask {
-  validateTextLengths(task.title, task.body, entry.text)
-  if (!isValidDay(entry.workDay)) throw new Error('工作日格式无效')
-  const existing = task.progress.find(item => item.entryId === entry.entryId)
-  if (existing) {
-    if (JSON.stringify(existing) !== JSON.stringify(entry)) throw new Error('同一进度标识内容不一致')
-    return task
-  }
-  return { ...task, updatedAt: now, progress: [...task.progress, entry].sort(compareProgress) }
 }
 
 /** 标题或正文修改只更新业务时间，不改变创建日和任务标识。 */
@@ -92,11 +76,6 @@ export function editTask(task: LiveTask, title: string, body: string, now: Milli
 export function completeTask(task: LiveTask, now: Date): LiveTask {
   if (task.completedAt !== null) return task
   return { ...task, completedAt: now.getTime(), completedDay: formatLocalDay(now), updatedAt: now.getTime() }
-}
-
-/** 进度按记录时间和稳定标识排序，确保两端展示一致。 */
-export function compareProgress(left: ProgressEntry, right: ProgressEntry): number {
-  return left.recordedAt - right.recordedAt || left.entryId.localeCompare(right.entryId)
 }
 
 /** 将删除操作转换为只保留身份的传播记录。 */

@@ -5,8 +5,7 @@ import { createPairingCode, parsePairingCode } from './gitee'
 describe('三方合并', () => {
   const base = {
     kind: 'live' as const, taskId: 'task', title: '任务', body: '目标\n下单\n退款', createdAt: 1,
-    createdDay: '2026-12-14', updatedAt: 1, completedAt: null, completedDay: null,
-    progress: []
+    createdDay: '2026-12-14', updatedAt: 1, completedAt: null, completedDay: null
   }
   it('双方修改不同正文行时自动合并', () => {
     const result = mergeSnapshots(base, { ...base, body: '目标\n下单完成\n退款', updatedAt: 2 }, { ...base, body: '目标\n下单\n退款完成', updatedAt: 3 }, 'sha')

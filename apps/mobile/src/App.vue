@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { appendProgress, buildDailyView, completeTask, createId, createTask, editTask, formatLocalDay } from '@desk-note/core'
+import { buildDailyView, completeTask, createTask, editTask, formatLocalDay } from '@desk-note/core'
 import { parsePairingCode } from '@desk-note/sync'
 import type { Day, LiveTask, RepoTarget } from '@desk-note/types'
 import { db, loadMobileTasks, loadRepositoryTarget, loadRepositoryToken, saveMobileTask, saveRepositoryTarget, saveRepositoryToken } from './db'
@@ -11,7 +11,6 @@ const tasks = ref<LiveTask[]>([])
 const selectedId = ref<string | null>(null)
 const titleDraft = ref('')
 const bodyDraft = ref('')
-const progressDraft = ref('')
 const status = ref('正在读取本机记录')
 const settingsOpen = ref(false)
 const repoOwner = ref('')
@@ -46,7 +45,6 @@ function selectTask(task: LiveTask): void {
   selectedId.value = task.taskId
   titleDraft.value = task.title
   bodyDraft.value = task.body
-  progressDraft.value = ''
 }
 
 async function createNewTask(): Promise<void> {
@@ -65,16 +63,6 @@ async function saveCurrent(): Promise<void> {
   status.value = '已保存到本机，联网后可同步'
 }
 
-async function addProgress(): Promise<void> {
-  if (!selected.value || !progressDraft.value.trim()) return
-  const entry = { entryId: createId(), recordedAt: Date.now(), workDay: today.value, text: progressDraft.value }
-  const updated = appendProgress(selected.value, entry, Date.now())
-  tasks.value = tasks.value.map(task => task.taskId === updated.taskId ? updated : task)
-  progressDraft.value = ''
-  await saveMobileTask(updated)
-  status.value = '进度已追加到本机'
-}
-
 async function completeCurrent(): Promise<void> {
   if (!selected.value) return
   const updated = completeTask(selected.value, new Date())
@@ -85,9 +73,8 @@ async function completeCurrent(): Promise<void> {
 
 async function deleteCurrent(): Promise<void> {
   if (!selected.value || !window.confirm('确认删除这条便签吗？')) return
-  await db.transaction('rw', db.tasks, db.progress, db.replicas, async () => {
+  await db.transaction('rw', db.tasks, db.replicas, async () => {
     await db.tasks.delete(selected.value!.taskId)
-    await db.progress.where('taskId').equals(selected.value!.taskId).delete()
     await db.replicas.delete(selected.value!.taskId)
   })
   tasks.value = tasks.value.filter(task => task.taskId !== selected.value?.taskId)
@@ -185,23 +172,10 @@ function usePairingCode(): void {
         <div class="counter">{{ titleDraft.length }}/200</div>
         <textarea v-model="bodyDraft" maxlength="65536" class="body-input" aria-label="Markdown 正文" placeholder="用 Markdown 记录工作内容" />
         <div class="counter">{{ bodyDraft.length }}/65536</div>
-        <div class="progress-box">
-          <label for="progress">追加今日进度</label>
-          <textarea id="progress" v-model="progressDraft" maxlength="2000" placeholder="今天完成了什么？" />
-          <div class="counter">{{ progressDraft.length }}/2000</div>
-          <button class="secondary-button" @click="addProgress">追加进度</button>
-        </div>
         <div class="editor-actions">
           <button class="secondary-button" @click="saveCurrent">保存便签</button>
           <button v-if="!selected.completedAt" class="complete-button" @click="completeCurrent">标记完成</button>
           <button class="danger-button" @click="deleteCurrent">删除便签</button>
-        </div>
-        <div class="timeline">
-          <h2>工作进度</h2>
-          <p v-if="!selected.progress.length" class="empty-copy">还没有进度记录</p>
-          <div v-for="entry in selected.progress" :key="entry.entryId" class="timeline-item">
-            <span>{{ entry.workDay }}</span><p>{{ entry.text }}</p>
-          </div>
         </div>
       </article>
       <article v-else class="empty-editor"><div><strong>选择一条便签开始工作</strong><p>本机保存优先，断网时也可以继续记录。</p></div></article>

@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import type { LiveTask, ProgressEntry, RepoTarget, TaskSnapshot } from '@desk-note/types'
+import type { LiveTask, RepoTarget, TaskSnapshot } from '@desk-note/types'
 
 export type MobileTask = LiveTask
 
@@ -16,7 +16,6 @@ interface VaultRecord { key: string; cryptoKey: CryptoKey; iv: number[]; cipher:
 
 class DeskNoteDatabase extends Dexie {
   tasks!: Table<MobileTask, string>
-  progress!: Table<ProgressEntry & { taskId: string }, string>
   replicas!: Table<MobileReplica, string>
   settings!: Table<AppSetting, string>
   vault!: Table<VaultRecord, string>
@@ -25,7 +24,13 @@ class DeskNoteDatabase extends Dexie {
     super('desk-note')
     this.version(1).stores({
       tasks: 'taskId, kind, createdDay, completedDay, [kind+createdAt]',
-      progress: 'entryId, taskId, workDay, [taskId+recordedAt]',
+      replicas: 'taskId, dirty',
+      settings: 'key',
+      vault: 'key'
+    })
+    // MAIN: 永久删除旧版工作进度对象仓库，避免历史进度继续占用本机数据空间。
+    this.version(2).stores({
+      tasks: 'taskId, kind, createdDay, completedDay, [kind+createdAt]',
       replicas: 'taskId, dirty',
       settings: 'key',
       vault: 'key'
@@ -35,12 +40,10 @@ class DeskNoteDatabase extends Dexie {
 
 export const db = new DeskNoteDatabase()
 
-/** 将任务和进度在一个 IndexedDB 事务中保存。 */
+/** 将任务和同步副本在一个 IndexedDB 事务中保存。 */
 export async function saveMobileTask(task: MobileTask): Promise<void> {
-  await db.transaction('rw', db.tasks, db.progress, db.replicas, async () => {
-    await db.tasks.put({ ...task, progress: [] })
-    await db.progress.where('taskId').equals(task.taskId).delete()
-    if (task.progress.length) await db.progress.bulkPut(task.progress.map(entry => ({ ...entry, taskId: task.taskId })))
+  await db.transaction('rw', db.tasks, db.replicas, async () => {
+    await db.tasks.put(task)
     const replica = await db.replicas.get(task.taskId)
     await db.replicas.put({ taskId: task.taskId, baseSha: replica?.baseSha ?? null, base: replica?.base ?? null, dirty: true, conflict: replica?.conflict ?? null })
   })
@@ -83,8 +86,5 @@ export async function saveReplica(replica: MobileReplica): Promise<void> {
 /** 从本地数据库读取完整任务，断网时也只走本地事务。 */
 export async function loadMobileTasks(): Promise<MobileTask[]> {
   const tasks = await db.tasks.toArray()
-  const entries = await db.progress.toArray()
-  const grouped = new Map<string, ProgressEntry[]>()
-  for (const entry of entries) grouped.set(entry.taskId, [...(grouped.get(entry.taskId) ?? []), entry])
-  return tasks.filter(task => task.kind === 'live').map(task => ({ ...task, progress: grouped.get(task.taskId) ?? [] }))
+  return tasks.filter(task => task.kind === 'live')
 }

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="能量核心图标草案">
+  <defs>
+    <radialGradient id="core" cx="42%" cy="35%" r="70%">
+      <stop stop-color="#B9FFF5"/>
+      <stop offset=".38" stop-color="#4ED8D2"/>
+      <stop offset="1" stop-color="#7967FF"/>
+    </radialGradient>
+    <linearGradient id="orbit" x1="35" y1="46" x2="218" y2="210" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4ED8D2"/>
+      <stop offset="1" stop-color="#7967FF"/>
+    </linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="58" fill="#101B35"/>
+  <circle cx="128" cy="128" r="64" fill="#4ED8D2" opacity=".2" filter="url(#soft)"/>
+  <ellipse cx="128" cy="128" rx="82" ry="39" fill="none" stroke="url(#orbit)" stroke-width="7" transform="rotate(-34 128 128)"/>
+  <ellipse cx="128" cy="128" rx="82" ry="39" fill="none" stroke="#B9FFF5" stroke-opacity=".35" stroke-width="3" transform="rotate(38 128 128)"/>
+  <path d="M128 76 171 101v54l-43 25-43-25v-54l43-25Z" fill="url(#core)"/>
+  <path d="m128 76 43 25-43 25-43-25 43-25Z" fill="#D8FFFA" opacity=".55"/>
+  <path d="M128 126v54" stroke="#E8FFFC" stroke-opacity=".75" stroke-width="4"/>
+  <circle cx="128" cy="128" r="10" fill="#FFFFFF"/>
+  <circle cx="48" cy="84" r="8" fill="#4ED8D2"/>
+  <circle cx="204" cy="174" r="8" fill="#7967FF"/>
+  <circle cx="199" cy="67" r="6" fill="#B9FFF5"/>
+</svg>

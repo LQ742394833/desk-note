@@ -44,20 +44,12 @@ button:hover { transform: translateY(-1px); }
 .task-row-text small { color: #8194aa; font-size: 12px; margin-top: 4px; }
 .editor-card, .empty-editor { padding: 22px; }
 .task-id { color: #68839f; font-size: 11px; }
-.title-input, .body-input, .progress-box textarea { width: 100%; color: #ecf4fc; background: #121c29; border: 1px solid #30445a; border-radius: 10px; outline: 0; padding: 12px; }
-.title-input:focus, .body-input:focus, .progress-box textarea:focus { border-color: #55b8a5; box-shadow: 0 0 0 3px rgba(85,184,165,.13); }
+.title-input, .body-input { width: 100%; color: #ecf4fc; background: #121c29; border: 1px solid #30445a; border-radius: 10px; outline: 0; padding: 12px; }
+.title-input:focus, .body-input:focus { border-color: #55b8a5; box-shadow: 0 0 0 3px rgba(85,184,165,.13); }
 .title-input { font-size: 21px; margin-top: 22px; }
 .body-input { min-height: 230px; resize: vertical; line-height: 1.65; margin-top: 16px; }
 .counter { text-align: right; color: #7189a2; font-size: 11px; margin-top: 4px; }
-.progress-box { margin-top: 23px; padding-top: 18px; border-top: 1px solid #2a3b4f; }
-.progress-box label { display: block; color: #aebed2; font-size: 13px; margin-bottom: 9px; }
-.progress-box textarea { min-height: 76px; resize: vertical; }
-.progress-box .secondary-button { margin-top: 9px; }
 .editor-actions { justify-content: flex-start; margin-top: 22px; }
-.timeline { margin-top: 26px; }
-.timeline-item { display: grid; grid-template-columns: 90px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid #233447; }
-.timeline-item span { color: #73afcb; font-size: 12px; }
-.timeline-item p { margin: 0; color: #d8e2ed; white-space: pre-wrap; font-size: 13px; line-height: 1.55; }
 .empty-copy { color: #657b93; font-size: 12px; padding: 12px 0; margin-bottom: 0; }
 .empty-editor { display: grid; place-items: center; min-height: 430px; text-align: center; color: #7d93ac; }
 .empty-editor strong { color: #d7e3ef; display: block; margin-bottom: 8px; }

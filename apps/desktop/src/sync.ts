@@ -4,6 +4,15 @@ import type { LiveTask, RepoTarget } from '@desk-note/types'
 
 export interface DesktopSyncResult { tasks: LiveTask[]; uploaded: number; downloaded: number; conflicts: number; message: string }
 
+type LegacyLiveTask = LiveTask & { progress?: unknown }
+
+function removeLegacyProgress(task: LiveTask): LiveTask {
+  const legacyTask = task as LegacyLiveTask
+  if (!Object.prototype.hasOwnProperty.call(legacyTask, 'progress')) return task
+  const { progress: _legacyProgress, ...currentTask } = legacyTask
+  return currentTask
+}
+
 function taskPath(taskId: string): string {
   return `notes/v1/${taskId.slice(0, 2)}/${taskId}.md`
 }
@@ -30,12 +39,13 @@ export async function syncDesktopRepository(tasks: LiveTask[], target: RepoTarge
   const tree = await client.getTree()
   if (tree.truncated) throw new Error('Gitee 目录结果不完整，已停止同步')
   const remote = new Map(tree.tree.filter(item => item.type === 'blob').map(item => [item.path, item]))
-  const updated = [...tasks]
+  const normalizedTasks = tasks.map(removeLegacyProgress)
+  const updated = [...normalizedTasks]
   let uploaded = 0
   let downloaded = 0
   let conflicts = 0
   const seenPaths = new Set<string>()
-  for (const [index, task] of tasks.entries()) {
+  for (const [index, task] of normalizedTasks.entries()) {
     const path = taskPath(task.taskId)
     seenPaths.add(path)
     const localText = await encodeTaskFile(task)
@@ -60,14 +70,20 @@ export async function syncDesktopRepository(tasks: LiveTask[], target: RepoTarge
     const remoteSnapshot = await decodeTaskFile(remoteText)
     if (!baseText) {
       if (JSON.stringify(remoteSnapshot) === JSON.stringify(task)) {
-        localStorage.setItem(shaKey(task.taskId), remoteItem.sha)
+        if (remoteText !== localText) {
+          const result = await client.replaceFile(path, remoteItem.sha, toBase64(localText), `清理便签历史进度 ${task.taskId}`)
+          localStorage.setItem(shaKey(task.taskId), result.sha)
+          uploaded++
+        } else {
+          localStorage.setItem(shaKey(task.taskId), remoteItem.sha)
+        }
         localStorage.setItem(baseKey(task.taskId), JSON.stringify(task))
         continue
       }
       conflicts++
       continue
     }
-    const baseSnapshot = JSON.parse(baseText) as LiveTask
+    const baseSnapshot = removeLegacyProgress(JSON.parse(baseText) as LiveTask)
     const merged = mergeSnapshots(baseSnapshot, task, remoteSnapshot, remoteItem.sha)
     if (merged.kind === 'conflict') {
       conflicts++

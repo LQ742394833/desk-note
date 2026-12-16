@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="神经便签图标草案">
+  <defs>
+    <linearGradient id="paper" x1="34" y1="30" x2="214" y2="226" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F8FCFF"/>
+      <stop offset="1" stop-color="#D8E8F2"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="42" y1="40" x2="210" y2="214" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4ED8D2"/>
+      <stop offset="1" stop-color="#7967FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="58" fill="#0D1B2A"/>
+  <path d="M65 42h83l43 43v126c0 12-10 22-22 22H65c-12 0-22-10-22-22V64c0-12 10-22 22-22Z" fill="url(#paper)"/>
+  <path d="M148 42v43h43" fill="#B9D1DE"/>
+  <path d="M148 42v43h43" fill="none" stroke="#8BAFBE" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M72 137 108 106l33 22 43-38" fill="none" stroke="url(#accent)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="72" cy="137" r="12" fill="#4ED8D2" stroke="#0D1B2A" stroke-width="6"/>
+  <circle cx="108" cy="106" r="12" fill="#7967FF" stroke="#0D1B2A" stroke-width="6"/>
+  <circle cx="141" cy="128" r="12" fill="#4ED8D2" stroke="#0D1B2A" stroke-width="6"/>
+  <circle cx="184" cy="90" r="12" fill="#7967FF" stroke="#0D1B2A" stroke-width="6"/>
+  <path d="M72 174h95" stroke="#9BB6C5" stroke-width="7" stroke-linecap="round"/>
+  <path d="M72 195h64" stroke="#C0D3DD" stroke-width="7" stroke-linecap="round"/>
+</svg>
