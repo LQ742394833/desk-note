@@ -13,3 +13,10 @@ apps/desktop/src-tauri/*.sig
 coverage/
 .DS_Store
 Thumbs.db
+
+# 本地会话与工作记录，不参与版本管理
+.workbuddy/
+
+# cloudflared sidecar 需要随仓库分发：Tauri 的 externalBin 在打包时必须存在。
+# 全局 gitignore 的 *.exe 会拦截它，这里显式取反放行。
+!apps/desktop/src-tauri/binaries/cloudflared-x86_64-pc-windows-msvc.exe

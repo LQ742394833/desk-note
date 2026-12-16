@@ -38,6 +38,36 @@ jobs:
       - name: 安装前端依赖
         run: pnpm install --frozen-lockfile
 
+      # Tauri 声明了 bundle.resources: ../../mobile/dist/ -> mobile-dist/
+      # 该目录被 .gitignore 的 dist/ 规则忽略，必须在打包前现场构建，否则安装包内缺少移动端页面。
+      - name: 构建移动端 PWA
+        run: pnpm --filter @desk-note/mobile build
+
+      # Tauri 声明了 bundle.externalBin: binaries/cloudflared
+      # sidecar 二进制被 *.exe 规则忽略，本地存在但 CI 检出后缺失。
+      # 这里按 target triple 命名规范下载，与 tauri.conf.json 的声明保持一致。
+      - name: 准备 cloudflared sidecar
+        shell: pwsh
+        run: |
+          $target = 'apps/desktop/src-tauri/binaries/cloudflared-x86_64-pc-windows-msvc.exe'
+          $url = 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe'
+          New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+          $ok = $false
+          for ($i = 1; $i -le 3; $i++) {
+            Write-Host "下载 cloudflared，第 $i 次尝试"
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $target -MaximumRedirection 5 -TimeoutSec 300
+              if ((Test-Path $target) -and ((Get-Item $target).Length -gt 10MB)) { $ok = $true; break }
+              Write-Host "文件大小异常，重试"
+            } catch {
+              Write-Host "下载失败：$($_.Exception.Message)"
+            }
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ok) { throw "cloudflared 下载失败，已重试 3 次" }
+          & $target --version
+          Write-Host "sidecar 就绪：$((Get-Item $target).Length) 字节"
+
       - name: 执行质量检查
         run: |
           pnpm typecheck
@@ -46,6 +76,16 @@ jobs:
 
       - name: 构建桌面前端
         run: pnpm --filter @desk-note/desktop build
+
+      # 打包前校验两个外部资源确实到位，失败信息比 tauri build 的报错更直接
+      - name: 校验打包资源
+        shell: pwsh
+        run: |
+          $sidecar = 'apps/desktop/src-tauri/binaries/cloudflared-x86_64-pc-windows-msvc.exe'
+          $mobileIndex = 'apps/mobile/dist/index.html'
+          if (-not (Test-Path $sidecar)) { throw "缺少 sidecar：$sidecar" }
+          if (-not (Test-Path $mobileIndex)) { throw "缺少移动端产物：$mobileIndex" }
+          Write-Host "打包资源校验通过"
 
       - name: 构建并创建 GitHub Release
         uses: tauri-apps/tauri-action@v1
@@ -59,6 +99,8 @@ jobs:
           releaseName: Desk Note v__VERSION__
           releaseBody: |
             Desk Note Windows 安装包。
+
+            本版本起内置「移动端访问」：应用内可一键开启临时 HTTPS 隧道，手机扫码后即可查看和编辑便签。
 
             请先核对安装包签名和版本，再发布此草稿 Release。
           releaseDraft: true
