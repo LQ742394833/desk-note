@@ -1,7 +1,7 @@
 {
   "name": "@desk-note/desktop",
   "private": true,
-  "version": "0.2.1",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --port 1420",
@@ -18,9 +18,11 @@
     "@tauri-apps/plugin-autostart": "2.7.0",
     "@tauri-apps/plugin-process": "2.4.0",
     "@tauri-apps/plugin-updater": "2.14.1",
+    "qrcode": "1.5.4",
     "vue": "3.5.47"
   },
   "devDependencies": {
+    "@types/qrcode": "1.5.6",
     "@vitejs/plugin-vue": "6.1.1",
     "@tauri-apps/cli": "2.13.1",
     "typescript": "5.9.3",

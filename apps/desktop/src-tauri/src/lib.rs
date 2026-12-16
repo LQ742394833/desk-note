@@ -3,11 +3,16 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
-    path::PathBuf,
-    sync::Mutex,
-    time::{SystemTime, UNIX_EPOCH},
+    collections::HashMap,
+    io::{Cursor, Read},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_shell::{ShellExt, process::{CommandChild, CommandEvent}};
+use tiny_http::{Header, Response, Server};
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tasks (
@@ -37,6 +42,21 @@ CREATE TABLE IF NOT EXISTS note_modes (
 
 struct AppState {
     connection: Mutex<Connection>,
+}
+
+/// 共享的隧道句柄：命令与后台输出读取任务持有同一份 Arc。
+type SharedTunnel = Arc<Mutex<TunnelState>>;
+
+/// 移动端访问隧道的运行时状态。
+/// 应用内静态服务与 cloudflared 子进程同生命周期，停止时一并回收。
+#[derive(Default)]
+struct TunnelState {
+    // cloudflared 子进程句柄，kill() 时终止隧道
+    child: Option<CommandChild>,
+    // cloudflared 在 stderr 打印的 trycloudflare.com 公网地址
+    url: Option<String>,
+    // 静态服务线程是否已启动（进程内只需启动一次）
+    server_started: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -395,6 +415,229 @@ fn chrono_day() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
+// ============================================================================
+// 移动端访问：本地静态服务 + cloudflared 快速隧道
+// ----------------------------------------------------------------------------
+// 数据流：浏览器 -> https://xxx.trycloudflare.com -> cloudflared -> 127.0.0.1:8787 -> mobile/dist
+// 静态资源来自打包进应用的 mobile/dist，不依赖外部 dev server 或公网部署。
+// ============================================================================
+
+/// 本地静态服务监听端口。仅绑定 127.0.0.1，公网可达性完全由 cloudflared 隧道提供。
+const MOBILE_SERVER_PORT: u16 = 8787;
+
+/// 根据文件扩展名返回 MIME 类型；未知类型按二进制下载处理。
+fn mime_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|ext| ext.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "webmanifest" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "map" => "application/json; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// 启动本地静态文件服务。从 mobile/dist 提供页面，SPA 路由回退到 index.html。
+/// 该函数在独立线程运行，随进程退出而结束，不提供单独停止接口。
+fn start_static_server(root: PathBuf) -> Result<(), String> {
+    let server = Server::http(format!("127.0.0.1:{MOBILE_SERVER_PORT}"))
+        .map_err(|error| format!("静态服务端口 {MOBILE_SERVER_PORT} 启动失败: {error}"))?;
+    thread::spawn(move || {
+        for request in server.incoming_requests() {
+            // 去掉查询串，仅取路径部分，防止把参数拼进文件路径
+            let raw = request.url().split('?').next().unwrap_or("/");
+            let decoded = percent_decode(raw);
+            // 归一化并限制在 root 内，拒绝路径穿越
+            let relative = decoded.trim_start_matches('/');
+            let mut target = root.join(relative);
+            if relative.is_empty() {
+                target = root.join("index.html");
+            }
+            let allowed = target.starts_with(&root) && target.is_file();
+            let target = if allowed {
+                target
+            } else {
+                // SPA 回退：未知路径统一返回 index.html
+                root.join("index.html")
+            };
+            let file = std::fs::File::open(&target);
+            let response = match file {
+                Ok(file) => {
+                    let header = Header::from_bytes(&b"Content-Type"[..], mime_type(&target).as_bytes())
+                        .expect("Content-Type 头合法");
+                    Response::from_file(file).with_header(header).boxed()
+                }
+                Err(_) => Response::from_string("Not Found").with_status_code(404).boxed(),
+            };
+            // 客户端断开时忽略写入错误，不影响服务循环
+            let _ = request.respond(response);
+        }
+    });
+    Ok(())
+}
+
+/// 极简百分号解码，仅处理 %XX，覆盖 Vite 构建产物中的常规路径。
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        // 注意：edition 2021 不支持 let-chain，这里必须拆成嵌套判断
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex_value(bytes[index + 1]), hex_value(bytes[index + 2])) {
+                output.push(high << 4 | low);
+                index += 3;
+                continue;
+            }
+        }
+        output.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// 从 cloudflared 输出中捕获公网地址。
+/// 典型输出形如：https://abcd-efgh.trycloudflare.com
+fn extract_tunnel_url(text: &str) -> Option<String> {
+    const MARKER: &str = "https://";
+    const SUFFIX: &str = ".trycloudflare.com";
+    let start = text.find(MARKER)?;
+    let rest = &text[start..];
+    let end = rest.find(SUFFIX)? + SUFFIX.len();
+    let url = &rest[..end];
+    // 仅接受字母、数字、连字符构成的合法子域，避免误抓日志里的其它链接
+    let subdomain = &url[MARKER.len()..end - SUFFIX.len()];
+    if !subdomain.is_empty()
+        && subdomain.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        Some(url.to_string())
+    } else {
+        None
+    }
+}
+
+/// 解析打包后的 mobile/dist 目录。开发期用 manifest 目录相对定位，安装后走 resource_dir。
+fn resolve_mobile_dist(app: &AppHandle) -> Result<PathBuf, String> {
+    // 优先使用打包进安装目录的资源（ map 形式映射到 mobile-dist/ ）
+    let bundled = app
+        .path()
+        .resolve("mobile-dist", tauri::path::BaseDirectory::Resource)
+        .map_err(|error| format!("解析移动端资源目录失败: {error}"))?;
+    if bundled.join("index.html").is_file() {
+        return Ok(bundled);
+    }
+    // 开发环境回退：src-tauri/../../mobile/dist
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("mobile")
+        .join("dist");
+    if dev.join("index.html").is_file() {
+        return Ok(dev);
+    }
+    Err("未找到移动端页面资源，请先执行 pnpm build:mobile".to_string())
+}
+
+/// 停止当前隧道：终止子进程并清空状态。供停止命令与退出清理共用。
+fn stop_tunnel(state: &mut TunnelState) -> Result<(), String> {
+    if let Some(child) = state.child.take() {
+        child.kill().map_err(|error| format!("终止隧道进程失败: {error}"))?;
+    }
+    state.url = None;
+    Ok(())
+}
+
+/// 开启移动端访问：确保静态服务已启动，拉起 cloudflared，返回初始状态。
+/// 公网地址由后台任务异步捕获，前端通过 mobile_access_status 轮询获取。
+#[tauri::command]
+fn start_mobile_access(app: AppHandle, tunnel: State<'_, SharedTunnel>) -> Result<serde_json::Value, String> {
+    let mut state = tunnel
+        .lock()
+        .map_err(|_| "隧道状态锁异常".to_string())?;
+
+    // 已捕获到地址则直接返回，避免重复拉起进程
+    if let Some(url) = state.url.as_deref() {
+        return Ok(serde_json::json!({ "running": true, "url": url }));
+    }
+
+    let dist = resolve_mobile_dist(&app)?;
+    if !state.server_started {
+        start_static_server(dist)?;
+        state.server_started = true;
+    }
+
+    // 启动 cloudflared sidecar。--http-host-header 固定 Host 为本地地址。
+    let sidecar = app
+        .shell()
+        .sidecar("cloudflared")
+        .map_err(|error| format!("加载 cloudflared 失败: {error}"))?;
+    let local_url = format!("http://127.0.0.1:{MOBILE_SERVER_PORT}");
+    // kill_on_drop：应用退出时自动终止子进程，避免遗留 cloudflared 孤儿进程
+    let (mut rx, child) = sidecar
+        .args([
+            "tunnel",
+            "--no-autoupdate",
+            "--url",
+            &local_url,
+            "--http-host-header",
+            &format!("127.0.0.1:{MOBILE_SERVER_PORT}"),
+        ])
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| format!("启动 cloudflared 失败: {error}"))?;
+    state.child = Some(child);
+    state.url = None;
+    // 提前释放锁，避免后台任务写状态时阻塞
+    drop(state);
+
+    // 后台任务持有同一份 Arc，读取 cloudflared 输出并捕获公网地址。
+    let shared: SharedTunnel = Arc::clone(&tunnel);
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if let CommandEvent::Stderr(line) | CommandEvent::Stdout(line) = event {
+                let text = String::from_utf8_lossy(&line);
+                if let Some(url) = extract_tunnel_url(&text) {
+                    if let Ok(mut state) = shared.lock() {
+                        state.url = Some(url);
+                    }
+                }
+            }
+        }
+    });
+
+    Ok(serde_json::json!({ "running": true, "url": Option::<String>::None }))
+}
+
+/// 关闭移动端访问：终止隧道，保留静态服务线程（进程内轻量，随进程退出）。
+#[tauri::command]
+fn stop_mobile_access(tunnel: State<'_, SharedTunnel>) -> Result<(), String> {
+    let mut state = tunnel
+        .lock()
+        .map_err(|_| "隧道状态锁异常".to_string())?;
+    stop_tunnel(&mut state)
+}
+
+/// 查询移动端访问状态，供前端轮询公网地址。
+#[tauri::command]
+fn mobile_access_status(tunnel: State<'_, SharedTunnel>) -> Result<serde_json::Value, String> {
+    let state = tunnel
+        .lock()
+        .map_err(|_| "隧道状态锁异常".to_string())?;
+    Ok(serde_json::json!({ "running": state.url.is_some() || state.child.is_some(), "url": state.url }))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
@@ -402,6 +645,7 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_shell::init())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -412,6 +656,8 @@ pub fn run() {
             app.manage(AppState {
                 connection: Mutex::new(connection),
             });
+            // 移动端隧道状态作为独立共享句柄注册，命令与后台任务共用
+            app.manage(Arc::new(Mutex::new(TunnelState::default())) as SharedTunnel);
             Ok(())
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -425,7 +671,10 @@ pub fn run() {
             set_startup_settings,
             open_note,
             set_note_mode,
-            close_note
+            close_note,
+            start_mobile_access,
+            stop_mobile_access,
+            mobile_access_status
         ])
         .run(tauri::generate_context!())
         .expect("桌面便签启动失败");

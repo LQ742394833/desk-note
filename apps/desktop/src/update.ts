@@ -7,6 +7,12 @@ export interface UpdateCheckResult {
   notes: string | null
 }
 
+export interface UpdateInstallProgress {
+  phase: 'download' | 'install'
+  downloadedBytes: number
+  contentLength: number | null
+}
+
 /** 只检查签名更新清单，不自动打断用户编辑。安装由用户确认后执行。 */
 export async function checkForDesktopUpdate(): Promise<UpdateCheckResult> {
   const update = await check()
@@ -15,9 +21,23 @@ export async function checkForDesktopUpdate(): Promise<UpdateCheckResult> {
 }
 
 /** 下载并安装已签名更新，安装完成后重启桌面客户端。 */
-export async function installDesktopUpdate(): Promise<void> {
+export async function installDesktopUpdate(onProgress?: (progress: UpdateInstallProgress) => void): Promise<void> {
   const update = await check()
   if (!update) throw new Error('当前没有可安装的更新')
-  await update.downloadAndInstall()
+  let downloadedBytes = 0
+  let contentLength: number | null = null
+  await update.downloadAndInstall(event => {
+    if (event.event === 'Started') {
+      contentLength = event.data.contentLength ?? null
+      onProgress?.({ phase: 'download', downloadedBytes, contentLength })
+      return
+    }
+    if (event.event === 'Progress') {
+      downloadedBytes += event.data.chunkLength
+      onProgress?.({ phase: 'download', downloadedBytes, contentLength })
+      return
+    }
+    onProgress?.({ phase: 'install', downloadedBytes, contentLength })
+  })
   await relaunch()
 }

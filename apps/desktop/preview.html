@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Desk Note 本地预览</title>
+    <script>
+      // 预览页只模拟 Tauri IPC，生产构建不会加载此文件。
+      const previewNow = Date.now()
+      const previewTask = {
+        kind: 'live',
+        taskId: 'preview-task-001',
+        title: '完善桌面便签体验',
+        body: '## 今日重点\n\n- 检查更新交互\n- 优化设置抽屉动画\n- 准备发布说明',
+        createdAt: previewNow - 86400000,
+        createdDay: '2026-12-15',
+        updatedAt: previewNow,
+        completedAt: null,
+        completedDay: null,
+      }
+      const previewTasks = [previewTask, {
+        ...previewTask,
+        taskId: 'preview-task-002',
+        title: '整理本周工作记录',
+        body: '记录本周已经完成的事项和下周待办。',
+        createdAt: previewNow - 172800000,
+        createdDay: '2026-12-14',
+        updatedAt: previewNow - 3600000,
+      }]
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: 'main' } },
+        transformCallback: () => 1,
+        unregisterCallback: () => {},
+        invoke: async (command, args) => {
+          if (command === 'list_tasks') return previewTasks
+          if (command === 'get_startup_settings') return { autoStart: true, policy: 'latest', selectedTaskIds: [] }
+          if (command === 'save_task') return { snapshot: { ...previewTask, title: args.title, body: args.body, updatedAt: Date.now() }, replica: {} }
+          if (command === 'complete_task') return { snapshot: { ...previewTask, completedAt: args.completedAt, completedDay: args.completedDay }, replica: {} }
+          if (command === 'set_startup_settings') return args.settings
+          if (command === 'set_note_mode' || command === 'open_note') return 'preview-ok'
+          if (command === 'plugin:updater|check' && location.search.includes('update=1')) {
+            return { rid: 7, currentVersion: '0.2.1', version: '0.2.2', date: '2026-12-16', body: '优化图标操作、加载反馈和更新安装体验。', rawJson: '{}' }
+          }
+          if (command === 'plugin:updater|download_and_install') {
+            args.onEvent?.onmessage?.({ event: 'Started', data: { contentLength: 1000 } })
+            args.onEvent?.onmessage?.({ event: 'Progress', data: { chunkLength: 1000 } })
+            args.onEvent?.onmessage?.({ event: 'Finished', data: {} })
+            return null
+          }
+          if (command.startsWith('plugin:')) return null
+          return null
+        },
+      }
+      if (location.search.includes('settings=1')) {
+        window.setTimeout(() => document.querySelector('.status-card-settings')?.click(), 900)
+      }
+      if (location.search.includes('update=1')) {
+        window.setTimeout(() => document.querySelectorAll('.drawer-action').item(2)?.click(), 1800)
+      }
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

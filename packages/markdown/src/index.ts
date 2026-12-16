@@ -91,16 +91,59 @@ export async function decodeTaskFile(source: string): Promise<TaskSnapshot> {
 /** 只允许安全 Markdown 的基础渲染，正文永远以原文为权威。 */
 export function renderSafeMarkdown(source: string): string {
   const escaped = escapeHtml(source)
-  return escaped
-    .split('\n')
-    .map(line => {
-      if (line.startsWith('### ')) return `<h3>${line.slice(4)}</h3>`
-      if (line.startsWith('## ')) return `<h2>${line.slice(3)}</h2>`
-      if (line.startsWith('# ')) return `<h1>${line.slice(2)}</h1>`
-      if (line.startsWith('- ')) return `<li>${line.slice(2)}</li>`
-      return line ? `<p>${line}</p>` : ''
-    })
-    .join('')
+  const lines = escaped.split('\n')
+  const output: string[] = []
+  let listType: 'ul' | 'ol' | null = null
+  for (const line of lines) {
+    const ordered = /^(\d+)\.\s+(.+)$/.exec(line)
+    const unordered = /^[-*+]\s+(.+)$/.exec(line)
+    if (ordered || unordered) {
+      const nextListType = ordered ? 'ol' : 'ul'
+      if (listType !== nextListType) {
+        if (listType) output.push(`</${listType}>`)
+        output.push(`<${nextListType}>`)
+        listType = nextListType
+      }
+      output.push(`<li>${ordered?.[2] ?? unordered?.[1]}</li>`)
+      continue
+    }
+    if (listType) {
+      output.push(`</${listType}>`)
+      listType = null
+    }
+    if (line.startsWith('### ')) output.push(`<h3>${line.slice(4)}</h3>`)
+    else if (line.startsWith('## ')) output.push(`<h2>${line.slice(3)}</h2>`)
+    else if (line.startsWith('# ')) output.push(`<h1>${line.slice(2)}</h1>`)
+    else if (line) output.push(`<p>${line}</p>`)
+  }
+  if (listType) output.push(`</${listType}>`)
+  return output.join('')
+}
+
+/** 将安全编辑面板中的基础块级 HTML 序列化回 Markdown，作为唯一持久化格式。 */
+export function serializeSafeMarkdown(root: HTMLElement): string {
+  return Array.from(root.childNodes)
+    .map(node => serializeMarkdownBlock(node))
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+function serializeMarkdownBlock(node: Node): string {
+  if (node.nodeType === 3) return node.textContent?.trim() ?? ''
+  if (node.nodeType !== 1) return ''
+  const element = node as HTMLElement
+  const text = element.textContent?.trim() ?? ''
+  if (!text) return ''
+  if (element.tagName === 'H1') return `# ${text}`
+  if (element.tagName === 'H2') return `## ${text}`
+  if (element.tagName === 'H3') return `### ${text}`
+  if (element.tagName === 'OL' || element.tagName === 'UL') {
+    return Array.from(element.children)
+      .filter(child => child.tagName === 'LI')
+      .map((child, index) => `${element.tagName === 'OL' ? `${index + 1}.` : '-'} ${child.textContent?.trim() ?? ''}`)
+      .join('\n')
+  }
+  return text
 }
 
 function encodeDeleted(snapshot: DeletedTask): string {
