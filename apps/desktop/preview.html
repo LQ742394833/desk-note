@@ -104,6 +104,12 @@
             window.__previewOpenedLinks.push(args?.url)
             return null
           }
+          // 跨窗口事件：记录 emit 调用，验证保存后的同步广播
+          if (command === 'plugin:event|emit') {
+            window.__previewEmitted = window.__previewEmitted || []
+            window.__previewEmitted.push({ event: args?.event, payload: args?.payload })
+            return null
+          }
           if (command === 'plugin:updater|download_and_install') {
             args.onEvent?.onmessage?.({ event: 'Started', data: { contentLength: 1000 } })
             args.onEvent?.onmessage?.({ event: 'Progress', data: { chunkLength: 1000 } })

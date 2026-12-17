@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { emit, listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { createTask, formatLocalDay } from '@desk-note/core'
 import { renderReleaseNotes, renderSafeMarkdown, serializeSafeMarkdown } from '@desk-note/markdown'
@@ -30,6 +31,8 @@ type AccentKey = 'brass' | 'chart' | 'deep' | 'beacon' | 'graphite'
 const FONT_SCALE_STORAGE_KEY = 'desk-note.font-scale'
 const SYNC_SECTION_STORAGE_KEY = 'desk-note.sync-section-open'
 const ACCENT_STORAGE_KEY = 'desk-note.accent'
+// 跨窗口便签变更事件：任一窗口保存成功后广播，另一窗口刷新列表与草稿
+const TASK_CHANGED_EVENT = 'desk-note:task-changed'
 // 5 档深海强调色：dot 是选择器圆点的展示色，与各主题实际 accent 值近似
 const ACCENT_CHOICES: Array<{ key: AccentKey; name: string; dot: string }> = [
   { key: 'brass', name: '黄铜', dot: '#c99a3d' },
@@ -95,6 +98,7 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined
 let suppressAutosave = false
 let themeMediaQuery: MediaQueryList | null = null
 let themeChangeHandler: ((event: MediaQueryListEvent) => void) | null = null
+let unlistenTaskChanged: (() => void) | null = null
 
 /**
  * 已在界面新建、但尚未落库的任务 ID。
@@ -237,6 +241,35 @@ function toggleSyncSection(): void {
 
 function replaceTask(task: LiveTask): void {
   tasks.value = tasks.value.map(item => item.taskId === task.taskId ? task : item)
+}
+
+/** 保存成功后广播给其它窗口（主窗口 ↔ 独立便签窗口）。广播失败不影响本地保存结果。 */
+async function notifyTaskChanged(taskId: string): Promise<void> {
+  try {
+    await emit(TASK_CHANGED_EVENT, { taskId })
+  } catch (cause) {
+    console.warn('跨窗口便签同步通知失败', cause)
+  }
+}
+
+/** 收到其它窗口的保存通知：刷新任务列表；若正是当前选中且本窗口没有未保存编辑，则同步草稿。 */
+async function handleRemoteTaskChange(taskId: string): Promise<void> {
+  try {
+    const latest = await desktopApi.listTasks()
+    tasks.value = latest
+    if (taskId !== selectedId.value) return
+    // 正在编辑/保存/冲突时绝不用远端内容覆盖本地草稿，避免吃掉用户输入
+    if (saveState.value === 'dirty' || saveState.value === 'saving' || saveState.value === 'conflict') return
+    const task = latest.find(item => item.taskId === taskId)
+    if (!task) {
+      // 任务已被其它窗口删除：便签窗口必须明确提示，否则表现为内容凭空消失
+      if (isNoteWindow.value) errorMessage.value = '这条便签已不存在，可能已被删除'
+      return
+    }
+    if (task.title !== titleDraft.value || task.body !== bodyDraft.value) selectTask(task)
+  } catch (cause) {
+    errorMessage.value = messageFromCause(cause, '读取本机数据失败')
+  }
 }
 
 function selectTask(task: LiveTask): void {
@@ -510,6 +543,7 @@ async function handleStaleSave(baseTask: LiveTask, localTitle: string, localBody
     saveState.value = 'saved'
     status.value = '已自动合并并保存'
     errorMessage.value = ''
+    void notifyTaskChanged(merged.snapshot.taskId)
     return
   }
   conflictDraft.value = { localTitle, localBody, remote }
@@ -537,6 +571,7 @@ async function saveCurrent(source: 'manual' | 'auto' = 'manual'): Promise<void> 
     saveState.value = 'saved'
     status.value = source === 'auto' ? '已自动保存到本机' : '已保存到本机'
     errorMessage.value = ''
+    void notifyTaskChanged(baseTask.taskId)
     if (source === 'manual') showToast('已保存到本机')
   } catch (cause) {
     if (isStaleSaveError(cause)) {
@@ -561,6 +596,7 @@ async function saveCurrent(source: 'manual' | 'auto' = 'manual'): Promise<void> 
         saveState.value = 'saved'
         status.value = source === 'auto' ? '已自动保存到本机' : '已保存到本机'
         errorMessage.value = ''
+        void notifyTaskChanged(baseTask.taskId)
         if (source === 'manual') showToast('已保存到本机')
         return
       } catch (retryCause) {
@@ -608,6 +644,7 @@ async function completeCurrent(): Promise<void> {
     selectTask(result.snapshot)
     status.value = '任务已完成'
     showToast('任务已完成')
+    void notifyTaskChanged(result.snapshot.taskId)
   } catch (cause) {
     errorMessage.value = messageFromCause(cause, '完成任务失败')
     showToast(errorMessage.value, 'error')
@@ -620,13 +657,15 @@ async function deleteCurrent(): Promise<void> {
   if (!selected.value || deletingTask.value || !window.confirm('确认删除这条便签吗？')) return
   deletingTask.value = true
   try {
-    await desktopApi.deleteTask(selected.value.taskId, selected.value.updatedAt)
+    const deletedTaskId = selected.value.taskId
+    await desktopApi.deleteTask(deletedTaskId, selected.value.updatedAt)
     tasks.value = tasks.value.filter(task => task.taskId !== selected.value?.taskId)
     selectedId.value = null
     titleDraft.value = ''
     bodyDraft.value = ''
     status.value = '便签已删除'
     showToast('便签已删除')
+    void notifyTaskChanged(deletedTaskId)
   } catch (cause) {
     errorMessage.value = messageFromCause(cause, '删除失败')
     showToast(errorMessage.value, 'error')
@@ -1000,6 +1039,10 @@ onMounted(() => {
   applyAccent(storedAccent && ACCENT_KEYS.includes(storedAccent) ? storedAccent : 'chart')
   applyFontScale(fontScale.value)
   document.addEventListener('keydown', handleGlobalKeydown)
+  // 订阅其它窗口的便签变更广播，失败静默（预览环境没有 Tauri event 通道）
+  listen<{ taskId: string }>(TASK_CHANGED_EVENT, event => { void handleRemoteTaskChange(event.payload.taskId) })
+    .then(unlisten => { unlistenTaskChanged = unlisten })
+    .catch(() => {})
   void loadInitialData()
   // 版本号以运行时为准；预览环境没有 Tauri 时静默失败，界面回退为空
   getVersion().then(value => { appVersion.value = value }).catch(() => {})
@@ -1015,16 +1058,13 @@ onBeforeUnmount(() => {
   if (toastTimer) clearTimeout(toastTimer)
   stopMobilePolling()
   document.removeEventListener('keydown', handleGlobalKeydown)
+  if (unlistenTaskChanged) unlistenTaskChanged()
   if (themeMediaQuery && themeChangeHandler) themeMediaQuery.removeEventListener('change', themeChangeHandler)
 })
 </script>
 
 <template>
   <main v-if="isNoteWindow" class="note-window-shell">
-    <header class="note-window-bar">
-      <div class="brand-lockup compact"><svg class="energy-logo" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="noteCore" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4ed8d2"/><stop offset="1" stop-color="#7967ff"/></linearGradient></defs><circle cx="24" cy="24" r="20" fill="#0d1b2a"/><path d="M12 25c5-9 19-12 25-2M13 31c7-7 16-8 23-3" fill="none" stroke="#4ed8d2" stroke-width="1.5" opacity=".7"/><circle cx="24" cy="24" r="7" fill="url(#noteCore)"/><circle cx="21" cy="21" r="2" fill="#fff" opacity=".8"/></svg><span>桌面便签</span></div>
-      <button class="icon-button" title="关闭便签窗口" aria-label="关闭便签窗口" @click="closeCurrentWindow">×</button>
-    </header>
     <section class="note-window-editor">
       <!-- 便签窗口没有主窗口的错误横幅，加载失败时必须在此显式提示，否则表现为窗口空白 -->
       <p v-if="errorMessage" class="note-window-error" role="alert">{{ errorMessage }}</p>

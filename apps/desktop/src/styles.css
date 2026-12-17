@@ -134,7 +134,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
           mask-composite: exclude;
 }
 .task-sidebar { min-height: calc(100vh - 128px); padding: 18px; display: flex; flex-direction: column; }
-.sidebar-heading, .group-heading, .editor-heading, .editor-meta, .note-window-bar, .note-window-footer, .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sidebar-heading, .group-heading, .editor-heading, .editor-meta, .note-window-footer, .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sidebar-heading h2 { margin: 0; font-size: 1.22rem; }
 .sidebar-heading > strong { color: var(--accent); font-size: 1.8rem; }
 .search-box { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); background: var(--surface-muted); }
@@ -308,8 +308,7 @@ kbd { padding: 2px 5px; border: 1px solid var(--line); border-radius: 5px; color
 .modal-enter-from, .modal-leave-to { opacity: 0; }
 .modal-enter-from .update-dialog, .modal-leave-to .update-dialog { opacity: 0; transform: translateY(10px) scale(.98); }
 .note-window-shell { min-width: 0; min-height: 100vh; padding: 14px; color: var(--ink); background: var(--paper); }
-.note-window-bar { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.note-window-editor { padding-top: 16px; }
+.note-window-editor { padding-top: 4px; }
 /* 便签窗口的失败提示：没有主窗口的错误横幅，必须在此显式展示 */
 .note-window-error { margin: 0 0 12px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line)); border-radius: 9px; color: var(--danger); background: var(--danger-soft); font-size: .76rem; line-height: 1.5; }
 .note-window-title { padding: 11px; font-size: 1.25rem; font-weight: 700; }
