@@ -101,10 +101,18 @@ jobs:
             Desk Note Windows 安装包。
 
             本版本起内置「移动端访问」：应用内可一键开启临时 HTTPS 隧道，手机扫码后即可查看和编辑便签。
-
-            请先核对安装包签名和版本，再发布此草稿 Release。
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
           uploadUpdaterSignatures: true
+
+      # tauri-action 会把 latest.json 里的 url 写成 GitHub API 资产接口
+      # （api.github.com/.../releases/assets/<id>）。该接口匿名访问受每小时 60 次限流，
+      # 客户端 updater 不带认证，实际表现为 HTTP 403 "API rate limit exceeded"。
+      # 这里改写为公开下载直链后重新上传，必须放在 tauri-action 之后执行。
+      - name: 修正 latest.json 下载地址
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/fix-updater-json.mjs
