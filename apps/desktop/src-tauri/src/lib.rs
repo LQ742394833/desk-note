@@ -363,23 +363,36 @@ fn set_startup_settings(
     Ok(settings)
 }
 
+/// 打开（或显示）独立便签窗口。
+///
+/// 必须声明为 async：Tauri 2 的同步 command 在主线程上执行，
+/// 而 WebviewWindowBuilder::build() 内部要等待主线程完成 WebView2 创建回调，
+/// 主线程正被本 command 占用即形成自等待死锁——表现为便签窗口白屏、
+/// 整个应用挂起（AppHang）、关闭按钮无效。async command 在独立异步线程执行，
+/// 主线程保持空闲，创建流程可正常完成。
 #[tauri::command]
-fn open_note(app: AppHandle, task_id: String) -> Result<(), String> {
+async fn open_note(app: AppHandle, task_id: String) -> Result<(), String> {
     let label = format!("note-{task_id}");
     if let Some(window) = app.get_webview_window(&label) {
         window.show().map_err(|error| error.to_string())?;
         window.set_focus().map_err(|error| error.to_string())?;
         return Ok(());
     }
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
-        .title("桌面便签")
-        .inner_size(360.0, 460.0)
-        .min_inner_size(300.0, 240.0)
-        .resizable(true)
-        .always_on_top(false)
-        .build()
-        .map(|_| ())
-        .map_err(|error| format!("打开独立便签失败: {error}"))
+    let app_for_build = app.clone();
+    // build() 是阻塞调用，放到阻塞线程池执行，避免占用异步运行时 worker
+    tauri::async_runtime::spawn_blocking(move || {
+        WebviewWindowBuilder::new(&app_for_build, &label, WebviewUrl::App("index.html".into()))
+            .title("桌面便签")
+            .inner_size(360.0, 460.0)
+            .min_inner_size(300.0, 240.0)
+            .resizable(true)
+            .always_on_top(false)
+            .build()
+            .map(|_| ())
+            .map_err(|error| format!("打开独立便签失败: {error}"))
+    })
+    .await
+    .map_err(|error| format!("便签窗口任务调度失败: {error}"))?
 }
 
 #[tauri::command]
