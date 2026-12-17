@@ -6,6 +6,7 @@ import { renderSafeMarkdown, serializeSafeMarkdown } from '@desk-note/markdown'
 import type { DailyView, LiveTask, StartupPolicy } from '@desk-note/types'
 import { mergeSnapshots } from '@desk-note/sync'
 import { disable as disableAutostart, enable as enableAutostart } from '@tauri-apps/plugin-autostart'
+import { getVersion } from '@tauri-apps/api/app'
 import QRCode from 'qrcode'
 import { desktopApi } from './api'
 import type { MobileAccessStatus } from './api'
@@ -81,13 +82,31 @@ let suppressAutosave = false
 let themeMediaQuery: MediaQueryList | null = null
 let themeChangeHandler: ((event: MediaQueryListEvent) => void) | null = null
 
+/**
+ * 已在界面新建、但尚未落库的任务 ID。
+ * 这些任务在数据库里不存在，后端 save_task 要求 expected_rev 必须为 0，
+ * 首次保存成功后再从集合中移除。
+ */
+const pendingNewTaskIds = new Set<string>()
+
+/** 当前应用版本号，从 Tauri 运行时读取，避免界面写死版本与安装包不一致。 */
+const appVersion = ref('')
+
 // 移动端访问：面板开关、隧道状态、二维码与轮询定时器
 const mobilePanelOpen = ref(false)
 const mobileAccess = ref<MobileAccessStatus>({ running: false, url: null })
 const mobileQrDataUrl = ref('')
 const mobileStarting = ref(false)
 const mobileError = ref('')
+const mobileQrFailed = ref(false)
 let mobilePollTimer: ReturnType<typeof setInterval> | undefined
+
+/**
+ * 隧道连接中：已发起启动但还没拿到公网地址。
+ * cloudflared 需要 5–10 秒才会输出地址，这段时间必须有明确的等待反馈，
+ * 否则界面看起来像点不动。同时覆盖从已连接状态重新启动的场景。
+ */
+const mobileConnecting = computed(() => mobileStarting.value || (mobileAccess.value.running && !mobileAccess.value.url))
 
 const selected = computed(() => tasks.value.find(task => task.taskId === selectedId.value) ?? null)
 const currentTaskStatus = computed(() => selected.value?.completedAt ? '已完成' : '进行中')
@@ -380,6 +399,8 @@ async function createNewTask(): Promise<void> {
   if (creatingTask.value) return
   creatingTask.value = true
   const task = createTask(new Date())
+  // 登记为待落库任务：其 updatedAt 只是本地时间戳，不能当作乐观锁版本号提交
+  pendingNewTaskIds.add(task.taskId)
   try {
     tasks.value = [task, ...tasks.value]
     selectTask(task)
@@ -425,6 +446,11 @@ function isStaleSaveError(cause: unknown): boolean {
   return messageFromCause(cause, '').includes('其他窗口修改')
 }
 
+/** 后端判定为「记录不存在但版本号非 0」，说明该任务是尚未落库的新任务。 */
+function isMissingTaskError(cause: unknown): boolean {
+  return messageFromCause(cause, '').includes('版本必须为 0')
+}
+
 /** 处理桌面窗口间并发编辑：先尝试字段级合并，无法合并时交给用户确认。 */
 async function handleStaleSave(baseTask: LiveTask, localTitle: string, localBody: string): Promise<void> {
   const latestTasks = await desktopApi.listTasks()
@@ -460,9 +486,13 @@ async function saveCurrent(source: 'manual' | 'auto' = 'manual'): Promise<void> 
   const localBody = bodyDraft.value
   saveState.value = 'saving'
   status.value = source === 'auto' ? '自动保存中' : '保存中'
+  // 待落库的新任务必须用 0 作为版本号，后端以此判定 INSERT
+  const expectedRev = pendingNewTaskIds.has(baseTask.taskId) ? 0 : baseTask.updatedAt
   try {
-    const result = await desktopApi.saveTask(baseTask.taskId, localTitle, localBody, baseTask.updatedAt)
+    const result = await desktopApi.saveTask(baseTask.taskId, localTitle, localBody, expectedRev)
     if (result.snapshot.kind !== 'live') throw new Error('保存结果不是有效的活动便签')
+    // 首次落库成功后，该任务转为正常任务，后续保存使用真实版本号
+    pendingNewTaskIds.delete(baseTask.taskId)
     replaceTask(result.snapshot)
     saveState.value = 'saved'
     status.value = source === 'auto' ? '已自动保存到本机' : '已保存到本机'
@@ -478,6 +508,29 @@ async function saveCurrent(source: 'manual' | 'auto' = 'manual'): Promise<void> 
         showToast(errorMessage.value, 'error')
       }
       return
+    }
+    // 兜底自愈：任务在库中并不存在（例如界面新建后保存失败留下的幽灵条目），
+    // 改按首次落库重试一次，避免用户被卡在无法保存的状态。
+    if (isMissingTaskError(cause)) {
+      pendingNewTaskIds.add(baseTask.taskId)
+      try {
+        const result = await desktopApi.saveTask(baseTask.taskId, localTitle, localBody, 0)
+        if (result.snapshot.kind !== 'live') throw new Error('保存结果不是有效的活动便签')
+        pendingNewTaskIds.delete(baseTask.taskId)
+        replaceTask(result.snapshot)
+        saveState.value = 'saved'
+        status.value = source === 'auto' ? '已自动保存到本机' : '已保存到本机'
+        errorMessage.value = ''
+        if (source === 'manual') showToast('已保存到本机')
+        return
+      } catch (retryCause) {
+        pendingNewTaskIds.delete(baseTask.taskId)
+        errorMessage.value = messageFromCause(retryCause, '保存失败')
+        saveState.value = 'error'
+        status.value = '保存失败'
+        showToast(errorMessage.value, 'error')
+        return
+      }
     }
     errorMessage.value = messageFromCause(cause, '保存失败')
     saveState.value = 'error'
@@ -585,7 +638,12 @@ async function openMobilePanel(): Promise<void> {
   if (!mobilePanelOpen.value) return
   try {
     mobileAccess.value = await desktopApi.mobileAccessStatus()
-    if (mobileAccess.value.url) await renderMobileQr(mobileAccess.value.url)
+    if (mobileAccess.value.url) {
+      await renderMobileQr(mobileAccess.value.url)
+    } else if (mobileAccess.value.running) {
+      // 隧道已在运行但尚未捕获地址，继续轮询等待
+      startMobilePolling()
+    }
   } catch (cause) {
     mobileError.value = messageFromCause(cause, '读取移动端状态失败')
   }
@@ -599,20 +657,43 @@ async function renderMobileQr(url: string): Promise<void> {
       margin: 1,
       color: { dark: '#0d1b2a', light: '#ffffff' }
     })
+    mobileQrFailed.value = false
   } catch {
     mobileQrDataUrl.value = ''
+    mobileQrFailed.value = true
   }
 }
 
 // 轮询后端状态直到捕获到公网地址（cloudflared 启动需数秒）
 function startMobilePolling(): void {
   stopMobilePolling()
+  // 超时保护：隧道异常时不能永久停在等待态，90 秒后明确报错
+  let attempts = 0
+  const maxAttempts = 90
   mobilePollTimer = setInterval(async () => {
+    attempts += 1
     try {
       const state = await desktopApi.mobileAccessStatus()
       mobileAccess.value = state
-      if (state.url && !mobileQrDataUrl.value) await renderMobileQr(state.url)
-      if (state.url) stopMobilePolling()
+      if (state.url) {
+        stopMobilePolling()
+        if (!mobileQrDataUrl.value) await renderMobileQr(state.url)
+        // 地址到手才结束等待态
+        mobileStarting.value = false
+        return
+      }
+      if (!state.running) {
+        // 后端已无运行中的子进程，说明启动失败
+        stopMobilePolling()
+        mobileStarting.value = false
+        mobileError.value = '隧道进程已退出，请重试'
+        return
+      }
+      if (attempts >= maxAttempts) {
+        stopMobilePolling()
+        mobileStarting.value = false
+        mobileError.value = '隧道建立超时，请关闭后重试或检查网络'
+      }
     } catch {
       // 轮询期间短暂失败不打断，等待下次重试
     }
@@ -628,15 +709,15 @@ function stopMobilePolling(): void {
 
 // 开启移动端访问：拉起隧道并等待公网地址
 async function startMobileAccess(): Promise<void> {
-  if (mobileStarting.value || mobileAccess.value.url) return
+  if (mobileConnecting.value || mobileAccess.value.url) return
   mobileStarting.value = true
   mobileError.value = ''
   try {
+    // 后端只负责拉起进程并立即返回，地址要等轮询拿到
     mobileAccess.value = await desktopApi.startMobileAccess()
     startMobilePolling()
   } catch (cause) {
     mobileError.value = messageFromCause(cause, '开启移动端访问失败')
-  } finally {
     mobileStarting.value = false
   }
 }
@@ -644,10 +725,12 @@ async function startMobileAccess(): Promise<void> {
 // 关闭移动端访问：终止隧道并清空二维码
 async function stopMobileAccess(): Promise<void> {
   stopMobilePolling()
+  mobileStarting.value = false
   try {
     await desktopApi.stopMobileAccess()
     mobileAccess.value = { running: false, url: null }
     mobileQrDataUrl.value = ''
+    mobileQrFailed.value = false
     mobileError.value = ''
   } catch (cause) {
     mobileError.value = messageFromCause(cause, '关闭移动端访问失败')
@@ -823,6 +906,8 @@ onMounted(() => {
   applyFontScale(fontScale.value)
   document.addEventListener('keydown', handleGlobalKeydown)
   void loadInitialData()
+  // 版本号以运行时为准；预览环境没有 Tauri 时静默失败，界面回退为空
+  getVersion().then(value => { appVersion.value = value }).catch(() => {})
 })
 
 onBeforeUnmount(() => {
@@ -876,11 +961,11 @@ onBeforeUnmount(() => {
       <article v-else class="empty-editor"><svg class="empty-core" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="#0d1b2a"/><circle cx="24" cy="24" r="8" fill="#4ed8d2"/></svg><strong>选择一条便签开始工作</strong><p>本机保存优先，断网时也可以继续记录。</p></article>
     </section>
 
-    <Transition name="drawer"><div v-if="settingsOpen" class="drawer-backdrop" @click.self="settingsOpen = false"><aside class="settings-drawer"><header><div><p class="eyebrow">DESK NOTE / SETTINGS</p><h2>设置</h2></div><button class="icon-button" title="关闭设置" aria-label="关闭设置" @click="settingsOpen = false">×</button></header><section class="settings-section"><h3>外观</h3><div class="setting-row"><span><strong>跟随系统主题</strong><small>当前为 {{ systemTheme === 'dark' ? '深色' : '浅色' }}模式</small></span><span class="setting-badge">已启用</span></div><label>界面字号<select v-model="fontScale"><option value="small">小号</option><option value="medium">标准</option><option value="large">大号</option></select></label></section><section class="settings-section collapsible-section" :class="{ collapsed: !syncSectionOpen }"><button class="section-toggle" type="button" :aria-expanded="syncSectionOpen" @click="toggleSyncSection"><span><strong>数据与同步</strong><small>{{ syncSectionSummary }}</small></span><span class="section-toggle-icon" aria-hidden="true">{{ syncSectionOpen ? '⌃' : '⌄' }}</span></button><div v-if="syncSectionOpen" class="section-content"><label>仓库所有者<input v-model="repoOwner" maxlength="100" placeholder="Gitee 用户名" /></label><label>仓库名称<input v-model="repoName" maxlength="100" placeholder="desk-note-data" /></label><label>分支<input v-model="repoBranch" maxlength="255" placeholder="main" /></label><label>本次同步 Token<input v-model="repoToken" type="password" autocomplete="off" placeholder="仅保存在内存中" /></label><button class="drawer-action" title="立即同步" aria-label="立即同步" :disabled="syncing" @click="syncRepository"><IconGlyph :name="syncing ? 'spinner' : 'sync'" :spin="syncing" /></button></div></section><section class="settings-section"><h3>启动行为</h3><label class="check-row"><input v-model="autoStart" type="checkbox" />登录 Windows 后启动</label><label>启动显示<select v-model="startupPolicy"><option value="all">全部便签</option><option value="latest">最新一个</option><option value="selected">指定便签</option></select></label><label v-if="startupPolicy === 'selected'">指定便签<select v-model="startupSelectedTaskId"><option value="">请选择便签</option><option v-for="task in tasks" :key="task.taskId" :value="task.taskId">{{ task.title }}</option></select></label><button class="drawer-action" title="保存启动设置" aria-label="保存启动设置" :disabled="savingStartup" @click="saveStartup"><IconGlyph :name="savingStartup ? 'spinner' : 'save'" :spin="savingStartup" /></button></section><section class="settings-section"><h3>应用更新</h3><p class="setting-note">当前版本 0.2.1，更新由 GitHub Releases 提供。</p><p class="update-feedback" :class="`update-feedback-${updateCheckState}`">{{ updateCheckMessage || '点击图标检查更新' }}</p><button class="drawer-action" title="检查更新" :aria-label="updateButtonLabel" :disabled="checkingUpdate || installingUpdate" @click="checkUpdate"><IconGlyph :name="checkingUpdate ? 'spinner' : 'sync'" :spin="checkingUpdate" /></button></section></aside></div></Transition>
+    <Transition name="drawer"><div v-if="settingsOpen" class="drawer-backdrop" @click.self="settingsOpen = false"><aside class="settings-drawer"><header><div><p class="eyebrow">DESK NOTE / SETTINGS</p><h2>设置</h2></div><button class="icon-button" title="关闭设置" aria-label="关闭设置" @click="settingsOpen = false">×</button></header><section class="settings-section"><h3>外观</h3><div class="setting-row"><span><strong>跟随系统主题</strong><small>当前为 {{ systemTheme === 'dark' ? '深色' : '浅色' }}模式</small></span><span class="setting-badge">已启用</span></div><label>界面字号<select v-model="fontScale"><option value="small">小号</option><option value="medium">标准</option><option value="large">大号</option></select></label></section><section class="settings-section collapsible-section" :class="{ collapsed: !syncSectionOpen }"><button class="section-toggle" type="button" :aria-expanded="syncSectionOpen" @click="toggleSyncSection"><span><strong>数据与同步</strong><small>{{ syncSectionSummary }}</small></span><span class="section-toggle-icon" aria-hidden="true">{{ syncSectionOpen ? '⌃' : '⌄' }}</span></button><div v-if="syncSectionOpen" class="section-content"><label>仓库所有者<input v-model="repoOwner" maxlength="100" placeholder="Gitee 用户名" /></label><label>仓库名称<input v-model="repoName" maxlength="100" placeholder="desk-note-data" /></label><label>分支<input v-model="repoBranch" maxlength="255" placeholder="main" /></label><label>本次同步 Token<input v-model="repoToken" type="password" autocomplete="off" placeholder="仅保存在内存中" /></label><button class="drawer-action" title="立即同步" aria-label="立即同步" :disabled="syncing" @click="syncRepository"><IconGlyph :name="syncing ? 'spinner' : 'sync'" :spin="syncing" /></button></div></section><section class="settings-section"><h3>启动行为</h3><label class="check-row"><input v-model="autoStart" type="checkbox" />登录 Windows 后启动</label><label>启动显示<select v-model="startupPolicy"><option value="all">全部便签</option><option value="latest">最新一个</option><option value="selected">指定便签</option></select></label><label v-if="startupPolicy === 'selected'">指定便签<select v-model="startupSelectedTaskId"><option value="">请选择便签</option><option v-for="task in tasks" :key="task.taskId" :value="task.taskId">{{ task.title }}</option></select></label><button class="drawer-action" title="保存启动设置" aria-label="保存启动设置" :disabled="savingStartup" @click="saveStartup"><IconGlyph :name="savingStartup ? 'spinner' : 'save'" :spin="savingStartup" /></button></section><section class="settings-section"><h3>应用更新</h3><p class="setting-note">当前版本 {{ appVersion || '—' }}，更新由 GitHub Releases 提供。</p><p class="update-feedback" :class="`update-feedback-${updateCheckState}`">{{ updateCheckMessage || '点击图标检查更新' }}</p><button class="drawer-action" title="检查更新" :aria-label="updateButtonLabel" :disabled="checkingUpdate || installingUpdate" @click="checkUpdate"><IconGlyph :name="checkingUpdate ? 'spinner' : 'sync'" :spin="checkingUpdate" /></button></section></aside></div></Transition>
 
     <Transition name="modal"><div v-if="updatePrompt" class="update-backdrop" @click.self="closeUpdatePrompt"><section class="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title"><header class="update-dialog-head"><div class="update-mark" aria-hidden="true">↻</div><div><p class="eyebrow">DESK NOTE / UPDATE</p><h2 id="update-title">发现新版本 {{ updatePrompt.version }}</h2></div><button class="icon-button" title="关闭" aria-label="关闭" :disabled="installingUpdate" @click="closeUpdatePrompt"><IconGlyph name="close" /></button></header><p class="update-notes">{{ updatePrompt.notes || '本次更新包含稳定性和界面体验改进。' }}</p><div v-if="installingUpdate" class="update-progress"><div class="progress-track"><span :style="{ width: `${updateProgress}%` }"></span></div><small>{{ updateCheckMessage }}</small></div><footer class="update-dialog-actions"><button class="icon-action primary-button" title="立即安装" aria-label="立即安装" :disabled="installingUpdate" @click="installAvailableUpdate"><IconGlyph :name="installingUpdate ? 'spinner' : 'download'" :spin="installingUpdate" /></button></footer></section></div></Transition>
 
-    <Transition name="modal"><div v-if="mobilePanelOpen && !isNoteWindow" class="mobile-backdrop" @click.self="mobilePanelOpen = false"><section class="mobile-dialog" role="dialog" aria-modal="true" aria-labelledby="mobile-title"><header class="mobile-dialog-head"><div><p class="eyebrow">DESK NOTE / MOBILE</p><h2 id="mobile-title">移动端访问</h2></div><button class="icon-button" title="关闭" aria-label="关闭" @click="mobilePanelOpen = false"><IconGlyph name="close" /></button></header><p class="mobile-intro">开启后在本机建立临时 HTTPS 隧道，手机扫码即可查看和编辑便签。地址每次开启都会变化，关闭应用自动断开。</p><div v-if="!mobileAccess.url" class="mobile-start"><button class="mobile-primary" :disabled="mobileStarting" @click="startMobileAccess">{{ mobileStarting ? '正在开启隧道…' : '开启移动端访问' }}</button></div><div v-else class="mobile-connected"><div class="qr-frame"><img v-if="mobileQrDataUrl" :src="mobileQrDataUrl" alt="移动端访问二维码" /><span v-else class="qr-placeholder">二维码生成中…</span></div><div class="mobile-link"><span class="mobile-live-dot"></span><strong>隧道已连接</strong><code>{{ mobileAccess.url }}</code><button class="mobile-copy" @click="copyMobileUrl">复制地址</button></div><p class="mobile-hint">用手机相机扫码打开。首次进入后在「仓库设置」填写 Gitee 目标与手机专用 Token 并同步。</p><button class="mobile-stop" @click="stopMobileAccess">关闭访问</button></div><p v-if="mobileError" class="mobile-error">{{ mobileError }}</p></section></div></Transition>
+    <Transition name="modal"><div v-if="mobilePanelOpen && !isNoteWindow" class="mobile-backdrop" @click.self="mobilePanelOpen = false"><section class="mobile-dialog" role="dialog" aria-modal="true" aria-labelledby="mobile-title"><header class="mobile-dialog-head"><div><p class="eyebrow">DESK NOTE / MOBILE</p><h2 id="mobile-title">移动端访问</h2></div><button class="icon-button" title="关闭" aria-label="关闭" @click="mobilePanelOpen = false"><IconGlyph name="close" /></button></header><p class="mobile-intro">开启后在本机建立临时 HTTPS 隧道，手机扫码即可查看和编辑便签。地址每次开启都会变化，关闭应用自动断开。</p><div v-if="mobileAccess.url" class="mobile-connected"><div class="qr-frame"><img v-if="mobileQrDataUrl && !mobileQrFailed" :src="mobileQrDataUrl" alt="移动端访问二维码" @error="mobileQrFailed = true" /><span v-else class="qr-placeholder">{{ mobileQrFailed ? '二维码生成失败，请复制地址手动输入' : '二维码生成中…' }}</span></div><div class="mobile-link"><span class="mobile-live-dot"></span><strong>隧道已连接</strong><code>{{ mobileAccess.url }}</code><button class="mobile-copy" @click="copyMobileUrl">复制地址</button></div><p class="mobile-hint">用手机相机扫码打开。首次进入后在「仓库设置」填写 Gitee 目标与手机专用 Token 并同步。</p><button class="mobile-stop" @click="stopMobileAccess">关闭访问</button></div><div v-else-if="mobileConnecting" class="mobile-waiting" role="status" aria-live="polite"><span class="mobile-waiting-spinner" aria-hidden="true"></span><strong>正在建立隧道</strong><small>首次开启需要 5–10 秒，请勿关闭窗口…</small></div><div v-else class="mobile-start"><button class="mobile-primary" @click="startMobileAccess">开启移动端访问</button></div><p v-if="mobileError" class="mobile-error">{{ mobileError }}</p></section></div></Transition>
 
     <Transition name="toast"><div v-if="toast" class="toast" :class="`toast-${toast.tone}`" role="status">{{ toast.message }}</div></Transition>
 

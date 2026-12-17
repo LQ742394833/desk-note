@@ -57,6 +57,9 @@ struct TunnelState {
     url: Option<String>,
     // 静态服务线程是否已启动（进程内只需启动一次）
     server_started: bool,
+    // 启动批次号：每次启动自增，后台任务只在自己批次仍有效时清理状态，
+    // 避免「停止后立刻重启」时旧任务把新隧道误清掉。
+    generation: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -599,6 +602,9 @@ fn start_mobile_access(app: AppHandle, tunnel: State<'_, SharedTunnel>) -> Resul
         .map_err(|error| format!("启动 cloudflared 失败: {error}"))?;
     state.child = Some(child);
     state.url = None;
+    // 本次启动的批次号，后台任务携带它判断自己是否仍是最新一次启动
+    state.generation = state.generation.wrapping_add(1);
+    let generation = state.generation;
     // 提前释放锁，避免后台任务写状态时阻塞
     drop(state);
 
@@ -610,9 +616,22 @@ fn start_mobile_access(app: AppHandle, tunnel: State<'_, SharedTunnel>) -> Resul
                 let text = String::from_utf8_lossy(&line);
                 if let Some(url) = extract_tunnel_url(&text) {
                     if let Ok(mut state) = shared.lock() {
-                        state.url = Some(url);
+                        // 已被新一轮启动取代时不再写入，防止旧地址覆盖新状态
+                        if state.generation == generation {
+                            state.url = Some(url);
+                        }
                     }
                 }
+            }
+        }
+        // 输出流结束意味着 cloudflared 已退出（崩溃或被系统终止）。
+        // 必须清空句柄与地址，否则前端会一直认为隧道仍在运行而卡在等待态。
+        if let Ok(mut state) = shared.lock() {
+            if state.generation == generation {
+                if let Some(child) = state.child.take() {
+                    let _ = child.kill();
+                }
+                state.url = None;
             }
         }
     });

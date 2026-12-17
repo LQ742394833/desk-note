@@ -38,6 +38,23 @@
           if (command === 'complete_task') return { snapshot: { ...previewTask, completedAt: args.completedAt, completedDay: args.completedDay }, replica: {} }
           if (command === 'set_startup_settings') return args.settings
           if (command === 'set_note_mode' || command === 'open_note') return 'preview-ok'
+          // 应用版本号，供设置面板展示
+          if (command === 'plugin:app|version') return '1.0.2'
+          // 移动端访问：模拟 6 秒后才拿到公网地址，用于验证等待态与二维码
+          if (command === 'mobile_access_status') {
+            const elapsed = Date.now() - (window.__previewTunnelStart || 0)
+            if (!window.__previewTunnelStart) return { running: false, url: null }
+            const ready = elapsed > 6000
+            return { running: true, url: ready ? 'https://preview-demo-tunnel.trycloudflare.com' : null }
+          }
+          if (command === 'start_mobile_access') {
+            window.__previewTunnelStart = Date.now()
+            return { running: true, url: null }
+          }
+          if (command === 'stop_mobile_access') {
+            window.__previewTunnelStart = 0
+            return null
+          }
           if (command === 'plugin:updater|check' && location.search.includes('update=1')) {
             return { rid: 7, currentVersion: '0.2.1', version: '0.2.2', date: '2026-12-16', body: '优化图标操作、加载反馈和更新安装体验。', rawJson: '{}' }
           }
@@ -53,6 +70,11 @@
       }
       if (location.search.includes('settings=1')) {
         window.setTimeout(() => document.querySelector('.status-card-settings')?.click(), 900)
+      }
+      // 自动打开移动端面板并点击开启，用于验证等待态与二维码渲染
+      if (location.search.includes('mobile=1')) {
+        window.setTimeout(() => document.querySelector('.status-card-row-action')?.click(), 800)
+        window.setTimeout(() => document.querySelector('.mobile-primary')?.click(), 1400)
       }
       if (location.search.includes('update=1')) {
         window.setTimeout(() => document.querySelectorAll('.drawer-action').item(2)?.click(), 1800)

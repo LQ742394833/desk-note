@@ -242,7 +242,14 @@ kbd { padding: 2px 5px; border: 1px solid var(--line); border-radius: 5px; color
 .mobile-connected { margin-top: 18px; }
 .qr-frame { display: grid; width: 232px; height: 232px; place-items: center; margin: 0 auto; padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
 .qr-frame img { width: 216px; height: 216px; image-rendering: pixelated; }
-.qr-placeholder { color: var(--muted); font-size: .78rem; }
+.qr-placeholder { color: var(--muted); font-size: .78rem; text-align: center; line-height: 1.6; padding: 0 10px; }
+/* 隧道建立中的等待态：cloudflared 需数秒才输出地址，必须有明确反馈 */
+.mobile-waiting { display: grid; justify-items: center; gap: 6px; margin-top: 20px; padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px; background: var(--surface-muted); }
+.mobile-waiting strong { color: var(--ink); font-size: .86rem; }
+.mobile-waiting small { color: var(--muted); font-size: .74rem; text-align: center; }
+.mobile-waiting-spinner { width: 26px; height: 26px; margin-bottom: 4px; border: 2px solid color-mix(in srgb, var(--accent) 24%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: mobile-waiting-spin .8s linear infinite; }
+@keyframes mobile-waiting-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .mobile-waiting-spinner { animation: none; } }
 .mobile-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding: 12px 13px; border-radius: 12px; background: var(--surface-muted); }
 .mobile-live-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #3cc9a5; box-shadow: 0 0 0 4px color-mix(in srgb, #3cc9a5 20%, transparent); }
 .mobile-link strong { color: var(--ink); font-size: .8rem; }

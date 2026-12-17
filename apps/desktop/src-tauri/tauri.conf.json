@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Desk Note",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "identifier": "com.desk-note.app",
   "build": {
     "beforeDevCommand": "pnpm.cmd dev",
@@ -12,7 +12,7 @@
     "windows": [
       { "label": "main", "title": "桌面便签", "width": 1180, "height": 800, "minWidth": 760, "minHeight": 620, "resizable": true }
     ],
-    "security": { "csp": "default-src 'self'; connect-src 'self' https://gitee.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'" }
+    "security": { "csp": "default-src 'self'; connect-src 'self' https://gitee.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:" }
   },
   "bundle": {
     "active": true,
