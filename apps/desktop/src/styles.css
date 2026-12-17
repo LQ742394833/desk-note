@@ -213,6 +213,8 @@ kbd { padding: 2px 5px; border: 1px solid var(--line); border-radius: 5px; color
 .note-window-shell { min-width: 0; min-height: 100vh; padding: 14px; color: var(--ink); background: var(--paper); }
 .note-window-bar { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .note-window-editor { padding-top: 16px; }
+/* 便签窗口的失败提示：没有主窗口的错误横幅，必须在此显式展示 */
+.note-window-error { margin: 0 0 12px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line)); border-radius: 9px; color: var(--danger); background: var(--danger-soft); font-size: .76rem; line-height: 1.5; }
 .note-window-title { padding: 11px; font-size: 1.25rem; font-weight: 700; }
 .note-window-body { min-height: 300px; margin-top: 12px; padding: 11px; resize: vertical; line-height: 1.55; }
 .note-window-footer { margin-top: 13px; color: var(--muted); font-size: .75rem; }

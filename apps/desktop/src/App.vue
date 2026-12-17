@@ -411,27 +411,51 @@ async function createNewTask(): Promise<void> {
 }
 
 async function loadInitialData(): Promise<void> {
+  // 任务列表是窗口渲染的前提，读取失败必须立刻暴露，不能与启动设置混在一起
   try {
     tasks.value = await desktopApi.listTasks()
+  } catch (cause) {
+    errorMessage.value = messageFromCause(cause, '读取本机数据失败')
+    saveState.value = 'error'
+    return
+  }
+
+  // 启动设置只影响初始选中项与开机自启，失败不应导致便签内容无法加载
+  let policy: StartupPolicy = 'latest'
+  let selectedIds: string[] = []
+  try {
     const startup = await desktopApi.getStartup()
     autoStart.value = startup.autoStart
     startupPolicy.value = startup.policy
     startupSelectedTaskIds.value = startup.selectedTaskIds
-    if (!isNoteWindow.value && autoStart.value) await enableAutostart()
-    else if (!isNoteWindow.value) await disableAutostart()
-    const initialTask = selectedId.value
-      ? tasks.value.find(task => task.taskId === selectedId.value)
-      : startup.policy === 'selected'
-        ? tasks.value.find(task => startup.selectedTaskIds.includes(task.taskId))
-        : startup.policy === 'latest'
-          ? [...tasks.value].sort((left, right) => right.createdAt - left.createdAt)[0]
-          : tasks.value[0]
-    if (initialTask) selectTask(initialTask)
-    status.value = '已从本机读取，可离线使用'
+    policy = startup.policy
+    selectedIds = startup.selectedTaskIds
   } catch (cause) {
-    errorMessage.value = messageFromCause(cause, '读取本机数据失败')
-    saveState.value = 'error'
+    errorMessage.value = messageFromCause(cause, '读取启动设置失败')
   }
+
+  if (!isNoteWindow.value) {
+    try {
+      if (autoStart.value) await enableAutostart()
+      else await disableAutostart()
+    } catch (cause) {
+      // 开机自启失败只影响开机行为，不应阻断便签加载
+      errorMessage.value = messageFromCause(cause, '更新开机自启失败')
+    }
+  }
+
+  // 便签窗口的 selectedId 已在初始化时锁定为本窗口任务，优先按它查找
+  const initialTask = selectedId.value
+    ? tasks.value.find(task => task.taskId === selectedId.value)
+    : policy === 'selected'
+      ? tasks.value.find(task => selectedIds.includes(task.taskId))
+      : policy === 'latest'
+        ? [...tasks.value].sort((left, right) => right.createdAt - left.createdAt)[0]
+        : tasks.value[0]
+  if (initialTask) selectTask(initialTask)
+  // 便签窗口找不到目标任务（多为该便签已被删除）时，必须明确说明而不是留空白
+  else if (isNoteWindow.value) errorMessage.value = '这条便签已不存在，可能已被删除'
+  status.value = '已从本机读取，可离线使用'
 }
 
 async function refresh(): Promise<void> {
@@ -927,8 +951,9 @@ onBeforeUnmount(() => {
       <button class="icon-button" title="关闭便签窗口" aria-label="关闭便签窗口" @click="closeCurrentWindow">×</button>
     </header>
     <section class="note-window-editor">
+      <!-- 便签窗口没有主窗口的错误横幅，加载失败时必须在此显式提示，否则表现为窗口空白 -->
+      <p v-if="errorMessage" class="note-window-error" role="alert">{{ errorMessage }}</p>
       <input v-model="titleDraft" class="note-window-title" maxlength="200" aria-label="便签标题" />
-      <div class="counter">{{ titleDraft.length }}/200</div>
       <textarea v-model="bodyDraft" class="note-window-body" maxlength="65536" aria-label="Markdown 正文" placeholder="Markdown 正文" @keydown="handleBodyKeydown" />
       <div class="counter">{{ bodyDraft.length }}/65536</div>
       <div class="note-window-footer"><span>{{ saveStateLabel }}</span><button class="icon-action primary-button" title="保存" aria-label="保存" :aria-busy="savingSpin" :disabled="saveState === 'saving'" @click="saveCurrent('manual')"><IconGlyph :name="savingSpin ? 'spinner' : 'save'" :spin="savingSpin" /></button><button class="icon-action secondary-button" title="关闭" aria-label="关闭" @click="closeCurrentWindow"><IconGlyph name="close" /></button></div>
@@ -957,7 +982,7 @@ onBeforeUnmount(() => {
         <div class="sidebar-footer"><section class="status-card" aria-label="应用状态"><div class="status-card-head"><span class="status-card-title">设备状态</span><button class="status-card-settings" aria-label="打开设置" @click="settingsOpen = true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8 3.8-2.1-.7a6.2 6.2 0 0 0-.6-1.4l1-2-1.8-1.8-2 1a6.2 6.2 0 0 0-1.4-.6L12.4 4h-2.8l-.7 2.1a6.2 6.2 0 0 0-1.4.6l-2-1-1.8 1.8 1 2a6.2 6.2 0 0 0-.6 1.4L2 12v2.8l2.1.7c.1.5.4 1 .6 1.4l-1 2 1.8 1.8 2-1c.4.3.9.5 1.4.6l.7 2.1h2.8l.7-2.1c.5-.1 1-.4 1.4-.6l2 1 1.8-1.8-1-2c.3-.4.5-1 .6-1.4l2.1-.7V12Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div><div class="status-card-row status-card-row-action" role="button" tabindex="0" aria-label="移动端访问" @click="openMobilePanel" @keydown.enter="openMobilePanel"><span class="status-icon status-icon-accent">⌁</span><span class="status-copy"><strong>手机访问</strong><small>{{ mobileAccess.url ? '隧道已开启 · 点击扫码' : '点击开启移动端访问' }}</small></span><span class="status-mobile-chevron" :class="{ open: mobilePanelOpen }">›</span></div><div class="status-card-row"><span class="status-dot" :class="`status-dot-${gitSyncState.tone}`"></span><span class="status-copy"><strong>{{ gitSyncState.label }}</strong><small>{{ gitSyncState.detail }}</small></span><button class="status-sync-action" aria-label="立即同步" @click="syncRepository">↻</button></div><div class="status-card-location" :title="status"><span><i></i>{{ localStateLabel }}</span><small>{{ status }}</small></div></section></div>
       </aside>
 
-      <article v-if="selected" class="note-editor-card"><div class="editor-heading"><span class="eyebrow">TASK NOTE</span><span class="save-state" :class="saveState">{{ saveStateLabel }}</span></div><div class="editor-meta"><span>{{ currentTaskStatus }}</span><small>{{ selected.taskId.slice(0, 8) }}</small></div><input v-model="titleDraft" class="title-input" maxlength="200" aria-label="便签标题" /><div class="counter">{{ titleDraft.length }}/200</div><div class="markdown-editor-shell"><div class="pane-label">Markdown 编辑</div><div ref="editorRef" class="body-input markdown-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="用 Markdown 记录今天的工作..." @input="handleEditorInput" @keydown="handleEditorKeydown" @paste="handleEditorPaste"></div><div class="counter">{{ bodyDraft.length }}/65536</div></div><div class="editor-actions"><button v-if="!selected.completedAt" class="icon-action complete-button" title="完成任务" aria-label="完成任务" :disabled="completingTask" @click="completeCurrent"><IconGlyph :name="completingTask ? 'spinner' : 'check'" :spin="completingTask" /></button><span class="action-spacer"></span><button class="icon-action secondary-button bolt-action" title="固定到桌面" aria-label="固定到桌面" :disabled="noteModeAction !== null" @click="setNoteMode('desktop')"><IconGlyph :name="noteModeAction === 'desktop' ? 'spinner' : 'bolt'" :size="20" :spin="noteModeAction === 'desktop'" /></button><button class="icon-action secondary-button bolt-action bolt-topmost" title="固定到顶层" aria-label="固定到顶层" :disabled="noteModeAction !== null" @click="setNoteMode('topmost')"><IconGlyph :name="noteModeAction === 'topmost' ? 'spinner' : 'bolt'" :size="20" :spin="noteModeAction === 'topmost'" /></button><button class="icon-action danger-button" title="删除便签" aria-label="删除便签" :disabled="deletingTask" @click="deleteCurrent"><IconGlyph :name="deletingTask ? 'spinner' : 'trash'" :spin="deletingTask" /></button></div><div v-if="conflictDraft" class="conflict-card"><strong>检测到并发修改</strong><p>两端同时编辑且内容无法自动合并，请手动选择。</p><button class="icon-action primary-button" title="保留本地" aria-label="保留本地" @click="keepLocalConflict">↺</button><button class="icon-action secondary-button" title="采用远端" aria-label="采用远端" @click="useRemoteConflict">⇢</button></div></article>
+      <article v-if="selected" class="note-editor-card"><div class="editor-heading"><span class="eyebrow">TASK NOTE</span><span class="save-state" :class="saveState">{{ saveStateLabel }}</span></div><div class="editor-meta"><span>{{ currentTaskStatus }}</span><small>{{ selected.taskId.slice(0, 8) }}</small></div><input v-model="titleDraft" class="title-input" maxlength="200" aria-label="便签标题" /><div class="markdown-editor-shell"><div class="pane-label">Markdown 编辑</div><div ref="editorRef" class="body-input markdown-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="用 Markdown 记录今天的工作..." @input="handleEditorInput" @keydown="handleEditorKeydown" @paste="handleEditorPaste"></div><div class="counter">{{ bodyDraft.length }}/65536</div></div><div class="editor-actions"><button v-if="!selected.completedAt" class="icon-action complete-button" title="完成任务" aria-label="完成任务" :disabled="completingTask" @click="completeCurrent"><IconGlyph :name="completingTask ? 'spinner' : 'check'" :spin="completingTask" /></button><span class="action-spacer"></span><button class="icon-action secondary-button bolt-action" title="固定到桌面" aria-label="固定到桌面" :disabled="noteModeAction !== null" @click="setNoteMode('desktop')"><IconGlyph :name="noteModeAction === 'desktop' ? 'spinner' : 'bolt'" :size="20" :spin="noteModeAction === 'desktop'" /></button><button class="icon-action secondary-button bolt-action bolt-topmost" title="固定到顶层" aria-label="固定到顶层" :disabled="noteModeAction !== null" @click="setNoteMode('topmost')"><IconGlyph :name="noteModeAction === 'topmost' ? 'spinner' : 'bolt'" :size="20" :spin="noteModeAction === 'topmost'" /></button><button class="icon-action danger-button" title="删除便签" aria-label="删除便签" :disabled="deletingTask" @click="deleteCurrent"><IconGlyph :name="deletingTask ? 'spinner' : 'trash'" :spin="deletingTask" /></button></div><div v-if="conflictDraft" class="conflict-card"><strong>检测到并发修改</strong><p>两端同时编辑且内容无法自动合并，请手动选择。</p><button class="icon-action primary-button" title="保留本地" aria-label="保留本地" @click="keepLocalConflict">↺</button><button class="icon-action secondary-button" title="采用远端" aria-label="采用远端" @click="useRemoteConflict">⇢</button></div></article>
       <article v-else class="empty-editor"><svg class="empty-core" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="#0d1b2a"/><circle cx="24" cy="24" r="8" fill="#4ed8d2"/></svg><strong>选择一条便签开始工作</strong><p>本机保存优先，断网时也可以继续记录。</p></article>
     </section>
 

@@ -1,7 +1,7 @@
 {
   "name": "desk-note",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "packageManager": "pnpm@10.34.10",
   "scripts": {
     "typecheck": "pnpm --filter @desk-note/core typecheck && pnpm --filter @desk-note/markdown typecheck && pnpm --filter @desk-note/sync typecheck && pnpm --filter @desk-note/mobile typecheck",

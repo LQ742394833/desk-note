@@ -28,10 +28,24 @@
         updatedAt: previewNow - 3600000,
       }]
       window.__TAURI_INTERNALS__ = {
-        metadata: { currentWindow: { label: 'main' } },
+        metadata: { currentWindow: { label: (function(){
+          // note=1 模拟本预览任务对应的便签窗口；note=<其他值> 模拟已不存在的便签
+          var m = /[?&]note=([^&]*)/.exec(location.search);
+          if (!m) return 'main';
+          var value = m[1];
+          return 'note-' + (value === '' || value === '1' ? 'preview-task-001' : value);
+        })() } },
         transformCallback: () => 1,
         unregisterCallback: () => {},
         invoke: async (command, args) => {
+          // 故障注入：fail=startup 让启动设置读取失败，验证便签仍能正常加载
+          if (location.search.includes('fail=startup') && command === 'get_startup_settings') {
+            throw new Error('模拟启动设置读取失败')
+          }
+          // 故障注入：fail=tasks 让任务列表读取失败，验证错误提示会显示
+          if (location.search.includes('fail=tasks') && command === 'list_tasks') {
+            throw new Error('模拟任务列表读取失败')
+          }
           if (command === 'list_tasks') return previewTasks
           if (command === 'get_startup_settings') return { autoStart: true, policy: 'latest', selectedTaskIds: [] }
           if (command === 'save_task') return { snapshot: { ...previewTask, title: args.title, body: args.body, updatedAt: Date.now() }, replica: {} }
