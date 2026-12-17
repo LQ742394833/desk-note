@@ -120,6 +120,62 @@ export function renderSafeMarkdown(source: string): string {
   return output.join('')
 }
 
+/**
+ * 渲染更新日志（Release Notes）为受限 HTML。
+ *
+ * 与编辑器用的 renderSafeMarkdown 分开实现：更新日志来自远端发布清单，
+ * 按「不可信输入」处理——先整体 HTML 转义，再在转义后的文本上做行内替换，
+ * 链接协议白名单仅限 http/https，其余一律不生成标签。
+ * 支持：# 标题、- / * / 1. 列表、**加粗**、[文本](链接)。
+ */
+export function renderReleaseNotes(source: string): string {
+  const escaped = escapeHtml(source)
+  const lines = escaped.split('\n')
+  const output: string[] = []
+  let listType: 'ul' | 'ol' | null = null
+  for (const line of lines) {
+    const ordered = /^(\d+)\.\s+(.+)$/.exec(line)
+    const unordered = /^[-*+]\s+(.+)$/.exec(line)
+    if (ordered || unordered) {
+      const nextListType = ordered ? 'ol' : 'ul'
+      const itemText = (ordered?.[2] ?? unordered?.[1]) ?? ''
+      if (listType !== nextListType) {
+        if (listType) output.push(`</${listType}>`)
+        output.push(`<${nextListType}>`)
+        listType = nextListType
+      }
+      output.push(`<li>${renderNotesInline(itemText)}</li>`)
+      continue
+    }
+    if (listType) {
+      output.push(`</${listType}>`)
+      listType = null
+    }
+    if (line.startsWith('### ')) output.push(`<h3>${renderNotesInline(line.slice(4))}</h3>`)
+    else if (line.startsWith('## ')) output.push(`<h2>${renderNotesInline(line.slice(3))}</h2>`)
+    else if (line.startsWith('# ')) output.push(`<h1>${renderNotesInline(line.slice(2))}</h1>`)
+    else if (line) output.push(`<p>${renderNotesInline(line)}</p>`)
+  }
+  if (listType) output.push(`</${listType}>`)
+  return output.join('')
+}
+
+/** 行内格式：先链接后加粗。输入必须是已 HTML 转义的文本。 */
+function renderNotesInline(escapedLine: string): string {
+  // Markdown 链接语法 [文本](url)
+  const withLinks = escapedLine.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_match, text: string, url: string) => {
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`
+  })
+  // 裸 URL 自动转链接。前缀限定空白、括号或冒号（「官网：https://…」这类写法常见于发布说明），
+  // 避免误命中已生成的 href 属性（其前缀是引号）；尾部的中英文标点留在链接外
+  const withBare = withLinks.replace(/(^|[\s（(：:])(https?:\/\/[^\s]+)/g, (_match, prefix: string, url: string) => {
+    const trimmed = url.replace(/[.,;!?）】"'，。；！？、）]+$/, '')
+    const tail = url.slice(trimmed.length)
+    return `${prefix}<a href="${trimmed}" target="_blank" rel="noopener noreferrer">${trimmed}</a>${tail}`
+  })
+  return withBare.replace(/\*\*([^*]+)\*\*/g, (_match, text: string) => `<strong>${text}</strong>`)
+}
+
 /** 将安全编辑面板中的基础块级 HTML 序列化回 Markdown，作为唯一持久化格式。 */
 export function serializeSafeMarkdown(root: HTMLElement): string {
   return Array.from(root.childNodes)

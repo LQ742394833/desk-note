@@ -52,8 +52,8 @@
           if (command === 'complete_task') return { snapshot: { ...previewTask, completedAt: args.completedAt, completedDay: args.completedDay }, replica: {} }
           if (command === 'set_startup_settings') return args.settings
           if (command === 'set_note_mode' || command === 'open_note') return 'preview-ok'
-          // 应用版本号，供设置面板展示
-          if (command === 'plugin:app|version') return '1.0.2'
+          // 应用版本号，供设置面板与更新弹窗展示
+          if (command === 'plugin:app|version') return '1.0.3'
           // 移动端访问：模拟 6 秒后才拿到公网地址，用于验证等待态与二维码
           if (command === 'mobile_access_status') {
             const elapsed = Date.now() - (window.__previewTunnelStart || 0)
@@ -69,8 +69,40 @@
             window.__previewTunnelStart = 0
             return null
           }
-          if (command === 'plugin:updater|check' && location.search.includes('update=1')) {
-            return { rid: 7, currentVersion: '0.2.1', version: '0.2.2', date: '2026-12-16', body: '优化图标操作、加载反馈和更新安装体验。', rawJson: '{}' }
+          // 更新检查：update=1 或 updateauto=1 时返回带 markdown 日志的新版本清单
+          if (command === 'plugin:updater|check' && (location.search.includes('update=1') || location.search.includes('updateauto=1'))) {
+            return {
+              rid: 7,
+              currentVersion: '1.0.3',
+              version: '1.0.4',
+              date: '2026-12-17',
+              body: [
+                '# Desk Note v1.0.4',
+                '',
+                '## 🌊 全新「深海 · 液态玻璃」视觉换代',
+                '',
+                '- **双主题配色**：全面焕新为「海图白」浅色与「深海石墨」深色双主题，画布融入极淡等深线纹理与分层通透的液态玻璃悬浮界面',
+                '- **强调色焕新**：黄铜领衔的 5 档深海色板（黄铜 / 深海蓝 / 海图青 / 航标绿 / 石墨），数字排版更加工整易读',
+                '- 尊重系统的降低透明度与减弱动态效果设置',
+                '',
+                '## 🛠 问题修复',
+                '',
+                '- **修复更新弹窗**：更新内容现在以 Markdown 渲染，支持标题、列表与链接',
+                '- 修复便签窗口偶发白屏的问题',
+                '',
+                '## 安装器下载说明',
+                '',
+                '- 产品官网：https://github.com/LQ742394833/desk-note/releases',
+                '- Windows（64 位）：下载 .exe（NSIS 安装器）直接运行安装',
+              ].join('\n'),
+              rawJson: '{}',
+            }
+          }
+          // 外部链接打开：记录调用供预览验证断言
+          if (command === 'open_external_link') {
+            window.__previewOpenedLinks = window.__previewOpenedLinks || []
+            window.__previewOpenedLinks.push(args?.url)
+            return null
           }
           if (command === 'plugin:updater|download_and_install') {
             args.onEvent?.onmessage?.({ event: 'Started', data: { contentLength: 1000 } })
@@ -92,6 +124,28 @@
       }
       if (location.search.includes('update=1')) {
         window.setTimeout(() => document.querySelectorAll('.drawer-action').item(2)?.click(), 1800)
+      }
+      // skip=1：预写「跳过此版本」记录，验证启动静默检查不会再自动弹窗
+      if (location.search.includes('skip=1')) {
+        localStorage.setItem('desk-note.skipped-update-version', '1.0.4')
+      }
+      // theme=dark：mock 系统深色偏好，验证深海石墨主题
+      if (location.search.includes('theme=dark')) {
+        window.matchMedia = (function () {
+          var original = window.matchMedia ? window.matchMedia.bind(window) : null
+          return function (query) {
+            if (typeof query === 'string' && query.includes('prefers-color-scheme: dark')) {
+              // 手写 MediaQueryList 形状的对象，不提取原生方法（脱离上下文调用会抛 Illegal invocation）
+              return { matches: true, media: query, onchange: null, addEventListener: function () {}, removeEventListener: function () {}, addListener: function () {}, removeListener: function () {} }
+            }
+            return original ? original(query) : { matches: false, media: query, addEventListener: function () {}, removeEventListener: function () {} }
+          }
+        })()
+      }
+      // accent=xxx：预写强调色偏好，验证 data-accent 变量组
+      var accentParam = /[?&]accent=([^&]*)/.exec(location.search)
+      if (accentParam && ['brass', 'deep', 'chart', 'beacon', 'graphite'].includes(accentParam[1])) {
+        localStorage.setItem('desk-note.accent', accentParam[1])
       }
     </script>
   </head>

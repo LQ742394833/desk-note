@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { invoke } from '@tauri-apps/api/core'
 import { createTask, formatLocalDay } from '@desk-note/core'
-import { renderSafeMarkdown, serializeSafeMarkdown } from '@desk-note/markdown'
+import { renderReleaseNotes, renderSafeMarkdown, serializeSafeMarkdown } from '@desk-note/markdown'
 import type { DailyView, LiveTask, StartupPolicy } from '@desk-note/types'
 import { mergeSnapshots } from '@desk-note/sync'
 import { disable as disableAutostart, enable as enableAutostart } from '@tauri-apps/plugin-autostart'
@@ -11,7 +12,7 @@ import QRCode from 'qrcode'
 import { desktopApi } from './api'
 import type { MobileAccessStatus } from './api'
 import { syncDesktopRepository } from './sync'
-import { checkForDesktopUpdate, installDesktopUpdate } from './update'
+import { checkForDesktopUpdate, installDesktopUpdate, SKIPPED_VERSION_KEY } from './update'
 import type { UpdateInstallProgress } from './update'
 import IconGlyph from './components/IconGlyph.vue'
 
@@ -23,9 +24,21 @@ const isNoteWindow = computed(() => noteTaskId !== null)
 type SaveState = 'saved' | 'dirty' | 'saving' | 'conflict' | 'error'
 type FontScale = 'small' | 'medium' | 'large'
 type ToastTone = 'success' | 'info' | 'error'
+/** 强调色键名，与 styles.css 中 data-accent 五套变量组一一对应 */
+type AccentKey = 'brass' | 'chart' | 'deep' | 'beacon' | 'graphite'
 
 const FONT_SCALE_STORAGE_KEY = 'desk-note.font-scale'
 const SYNC_SECTION_STORAGE_KEY = 'desk-note.sync-section-open'
+const ACCENT_STORAGE_KEY = 'desk-note.accent'
+// 5 档深海强调色：dot 是选择器圆点的展示色，与各主题实际 accent 值近似
+const ACCENT_CHOICES: Array<{ key: AccentKey; name: string; dot: string }> = [
+  { key: 'brass', name: '黄铜', dot: '#c99a3d' },
+  { key: 'deep', name: '深海蓝', dot: '#3f7fc0' },
+  { key: 'chart', name: '海图青', dot: '#2fb3ab' },
+  { key: 'beacon', name: '航标绿', dot: '#3cbf7e' },
+  { key: 'graphite', name: '石墨', dot: '#7f93a5' },
+]
+const ACCENT_KEYS = ACCENT_CHOICES.map(choice => choice.key)
 // 保存中 spinner 的最短可见时长：本地写盘过快时避免 loading 一闪而过
 const MIN_SAVING_VISIBLE_MS = 450
 
@@ -63,6 +76,7 @@ const syncCompleted = ref(false)
 const conflictDraft = ref<{ localTitle: string; localBody: string; remote: LiveTask } | null>(null)
 const systemTheme = ref<'light' | 'dark'>('light')
 const fontScale = ref<FontScale>('medium')
+const accentKey = ref<AccentKey>('chart')
 const syncSectionOpen = ref(true)
 const toast = ref<{ message: string; tone: ToastTone } | null>(null)
 const updatePrompt = ref<{ version: string; notes: string | null } | null>(null)
@@ -148,6 +162,8 @@ const updateButtonLabel = computed(() => {
   if (updateCheckState.value === 'error') return '重试检查'
   return '检查更新'
 })
+/** 更新弹窗正文：远端发布清单的 markdown 渲染为受限 HTML，无内容时给默认说明。 */
+const releaseNotesHtml = computed(() => renderReleaseNotes(updatePrompt.value?.notes || '本次更新包含稳定性和界面体验改进。'))
 
 /** 将异常转换为可展示的中文消息，避免吞掉底层失败原因。 */
 function messageFromCause(cause: unknown, fallback: string): string {
@@ -802,25 +818,43 @@ async function syncRepository(): Promise<void> {
   }
 }
 
-async function checkUpdate(): Promise<void> {
+/**
+ * 检查更新。
+ * 手动触发（设置面板）时展示完整的检查状态与 toast；
+ * 静默触发（启动后自动检查）时只在发现新版本且未被用户跳过时弹出更新窗，
+ * 检查失败静默跳过，避免启动阶段被打断。
+ */
+async function checkUpdate(options: { silent?: boolean } = {}): Promise<void> {
+  const silent = options.silent === true
   if (checkingUpdate.value || installingUpdate.value) return
   checkingUpdate.value = true
-  updateCheckState.value = 'checking'
-  updateCheckMessage.value = '正在读取更新清单…'
+  if (!silent) {
+    updateCheckState.value = 'checking'
+    updateCheckMessage.value = '正在读取更新清单…'
+  }
   try {
     const result = await checkForDesktopUpdate()
     if (!result.available) {
+      if (silent) return
       status.value = '当前已经是最新版本'
       updateCheckState.value = 'latest'
       updateCheckMessage.value = '当前已经是最新版本'
       showToast('当前已经是最新版本', 'info')
       return
     }
-    updatePrompt.value = { version: result.version ?? '未知版本', notes: result.notes }
+    const version = result.version ?? '未知版本'
+    if (silent) {
+      // 用户点过「跳过此版本」的版本号不再自动弹出，手动检查不受影响
+      if (localStorage.getItem(SKIPPED_VERSION_KEY) === version) return
+      updatePrompt.value = { version, notes: result.notes }
+      return
+    }
+    updatePrompt.value = { version, notes: result.notes }
     updateCheckState.value = 'available'
-    updateCheckMessage.value = `发现新版本 ${result.version ?? '未知版本'}`
-    showToast(`发现新版本 ${result.version ?? '未知版本'}`, 'info')
+    updateCheckMessage.value = `发现新版本 ${version}`
+    showToast(`发现新版本 ${version}`, 'info')
   } catch (cause) {
+    if (silent) return
     const message = messageFromCause(cause, '更新检查失败')
     errorMessage.value = message
     updateCheckState.value = 'error'
@@ -863,6 +897,33 @@ function closeUpdatePrompt(): void {
   if (!installingUpdate.value) updatePrompt.value = null
 }
 
+/** 「跳过此版本」：记录版本号并关闭弹窗，启动自动检查不再提示该版本。 */
+function skipUpdateVersion(): void {
+  if (installingUpdate.value || !updatePrompt.value) return
+  const version = updatePrompt.value.version
+  localStorage.setItem(SKIPPED_VERSION_KEY, version)
+  updatePrompt.value = null
+  showToast(`已跳过 v${version}，可在设置中手动检查更新`, 'info')
+}
+
+/** 「稍后提醒」：仅关闭弹窗，下次启动仍会提示。 */
+function remindLater(): void {
+  closeUpdatePrompt()
+}
+
+/** 在系统浏览器打开更新日志中的链接，协议白名单由后端命令二次校验。 */
+async function openReleaseLink(event: MouseEvent): Promise<void> {
+  const anchor = (event.target as HTMLElement).closest('a')
+  if (!anchor) return
+  event.preventDefault()
+  const url = anchor.getAttribute('href') ?? ''
+  try {
+    await invoke('open_external_link', { url })
+  } catch (cause) {
+    showToast(messageFromCause(cause, '无法打开链接'), 'error')
+  }
+}
+
 function setupSystemTheme(): void {
   themeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
   const applyTheme = (matches: boolean): void => {
@@ -878,6 +939,14 @@ function setupSystemTheme(): void {
 function applyFontScale(value: FontScale): void {
   document.documentElement.dataset.fontScale = value
   localStorage.setItem(FONT_SCALE_STORAGE_KEY, value)
+}
+
+/** 将强调色偏好应用到根节点（data-accent 切换 5 套 CSS 变量组），并保存到当前设备。 */
+function applyAccent(value: AccentKey): void {
+  if (!ACCENT_KEYS.includes(value)) return
+  document.documentElement.dataset.accent = value
+  localStorage.setItem(ACCENT_STORAGE_KEY, value)
+  accentKey.value = value
 }
 
 function openSearch(): void {
@@ -927,11 +996,17 @@ onMounted(() => {
   if (storedFontScale === 'small' || storedFontScale === 'medium' || storedFontScale === 'large') fontScale.value = storedFontScale
   const storedSyncSectionOpen = localStorage.getItem(SYNC_SECTION_STORAGE_KEY)
   if (storedSyncSectionOpen === 'true' || storedSyncSectionOpen === 'false') syncSectionOpen.value = storedSyncSectionOpen === 'true'
+  const storedAccent = localStorage.getItem(ACCENT_STORAGE_KEY) as AccentKey | null
+  applyAccent(storedAccent && ACCENT_KEYS.includes(storedAccent) ? storedAccent : 'chart')
   applyFontScale(fontScale.value)
   document.addEventListener('keydown', handleGlobalKeydown)
   void loadInitialData()
   // 版本号以运行时为准；预览环境没有 Tauri 时静默失败，界面回退为空
   getVersion().then(value => { appVersion.value = value }).catch(() => {})
+  // 主窗口启动 4 秒后静默检查更新，避免抢占启动阶段的编辑操作；失败不打扰
+  if (!isNoteWindow.value) {
+    window.setTimeout(() => { void checkUpdate({ silent: true }) }, 4000)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -986,9 +1061,9 @@ onBeforeUnmount(() => {
       <article v-else class="empty-editor"><svg class="empty-core" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="#0d1b2a"/><circle cx="24" cy="24" r="8" fill="#4ed8d2"/></svg><strong>选择一条便签开始工作</strong><p>本机保存优先，断网时也可以继续记录。</p></article>
     </section>
 
-    <Transition name="drawer"><div v-if="settingsOpen" class="drawer-backdrop" @click.self="settingsOpen = false"><aside class="settings-drawer"><header><div><p class="eyebrow">DESK NOTE / SETTINGS</p><h2>设置</h2></div><button class="icon-button" title="关闭设置" aria-label="关闭设置" @click="settingsOpen = false">×</button></header><section class="settings-section"><h3>外观</h3><div class="setting-row"><span><strong>跟随系统主题</strong><small>当前为 {{ systemTheme === 'dark' ? '深色' : '浅色' }}模式</small></span><span class="setting-badge">已启用</span></div><label>界面字号<select v-model="fontScale"><option value="small">小号</option><option value="medium">标准</option><option value="large">大号</option></select></label></section><section class="settings-section collapsible-section" :class="{ collapsed: !syncSectionOpen }"><button class="section-toggle" type="button" :aria-expanded="syncSectionOpen" @click="toggleSyncSection"><span><strong>数据与同步</strong><small>{{ syncSectionSummary }}</small></span><span class="section-toggle-icon" aria-hidden="true">{{ syncSectionOpen ? '⌃' : '⌄' }}</span></button><div v-if="syncSectionOpen" class="section-content"><label>仓库所有者<input v-model="repoOwner" maxlength="100" placeholder="Gitee 用户名" /></label><label>仓库名称<input v-model="repoName" maxlength="100" placeholder="desk-note-data" /></label><label>分支<input v-model="repoBranch" maxlength="255" placeholder="main" /></label><label>本次同步 Token<input v-model="repoToken" type="password" autocomplete="off" placeholder="仅保存在内存中" /></label><button class="drawer-action" title="立即同步" aria-label="立即同步" :disabled="syncing" @click="syncRepository"><IconGlyph :name="syncing ? 'spinner' : 'sync'" :spin="syncing" /></button></div></section><section class="settings-section"><h3>启动行为</h3><label class="check-row"><input v-model="autoStart" type="checkbox" />登录 Windows 后启动</label><label>启动显示<select v-model="startupPolicy"><option value="all">全部便签</option><option value="latest">最新一个</option><option value="selected">指定便签</option></select></label><label v-if="startupPolicy === 'selected'">指定便签<select v-model="startupSelectedTaskId"><option value="">请选择便签</option><option v-for="task in tasks" :key="task.taskId" :value="task.taskId">{{ task.title }}</option></select></label><button class="drawer-action" title="保存启动设置" aria-label="保存启动设置" :disabled="savingStartup" @click="saveStartup"><IconGlyph :name="savingStartup ? 'spinner' : 'save'" :spin="savingStartup" /></button></section><section class="settings-section"><h3>应用更新</h3><p class="setting-note">当前版本 {{ appVersion || '—' }}，更新由 GitHub Releases 提供。</p><p class="update-feedback" :class="`update-feedback-${updateCheckState}`">{{ updateCheckMessage || '点击图标检查更新' }}</p><button class="drawer-action" title="检查更新" :aria-label="updateButtonLabel" :disabled="checkingUpdate || installingUpdate" @click="checkUpdate"><IconGlyph :name="checkingUpdate ? 'spinner' : 'sync'" :spin="checkingUpdate" /></button></section></aside></div></Transition>
+    <Transition name="drawer"><div v-if="settingsOpen" class="drawer-backdrop" @click.self="settingsOpen = false"><aside class="settings-drawer"><header><div><p class="eyebrow">DESK NOTE / SETTINGS</p><h2>设置</h2></div><button class="icon-button" title="关闭设置" aria-label="关闭设置" @click="settingsOpen = false">×</button></header><section class="settings-section"><h3>外观</h3><div class="setting-row"><span><strong>跟随系统主题</strong><small>当前为 {{ systemTheme === 'dark' ? '深色' : '浅色' }}模式</small></span><span class="setting-badge">已启用</span></div><label>界面字号<select v-model="fontScale"><option value="small">小号</option><option value="medium">标准</option><option value="large">大号</option></select></label><label>强调色</label><div class="accent-picker" role="radiogroup" aria-label="强调色"><button v-for="choice in ACCENT_CHOICES" :key="choice.key" type="button" class="accent-dot" :class="{ active: accentKey === choice.key }" :style="{ background: choice.dot }" role="radio" :aria-checked="accentKey === choice.key" :aria-label="choice.name" :title="choice.name" @click="applyAccent(choice.key)"></button></div></section><section class="settings-section collapsible-section" :class="{ collapsed: !syncSectionOpen }"><button class="section-toggle" type="button" :aria-expanded="syncSectionOpen" @click="toggleSyncSection"><span><strong>数据与同步</strong><small>{{ syncSectionSummary }}</small></span><span class="section-toggle-icon" aria-hidden="true">{{ syncSectionOpen ? '⌃' : '⌄' }}</span></button><div v-if="syncSectionOpen" class="section-content"><label>仓库所有者<input v-model="repoOwner" maxlength="100" placeholder="Gitee 用户名" /></label><label>仓库名称<input v-model="repoName" maxlength="100" placeholder="desk-note-data" /></label><label>分支<input v-model="repoBranch" maxlength="255" placeholder="main" /></label><label>本次同步 Token<input v-model="repoToken" type="password" autocomplete="off" placeholder="仅保存在内存中" /></label><button class="drawer-action" title="立即同步" aria-label="立即同步" :disabled="syncing" @click="syncRepository"><IconGlyph :name="syncing ? 'spinner' : 'sync'" :spin="syncing" /></button></div></section><section class="settings-section"><h3>启动行为</h3><label class="check-row"><input v-model="autoStart" type="checkbox" />登录 Windows 后启动</label><label>启动显示<select v-model="startupPolicy"><option value="all">全部便签</option><option value="latest">最新一个</option><option value="selected">指定便签</option></select></label><label v-if="startupPolicy === 'selected'">指定便签<select v-model="startupSelectedTaskId"><option value="">请选择便签</option><option v-for="task in tasks" :key="task.taskId" :value="task.taskId">{{ task.title }}</option></select></label><button class="drawer-action" title="保存启动设置" aria-label="保存启动设置" :disabled="savingStartup" @click="saveStartup"><IconGlyph :name="savingStartup ? 'spinner' : 'save'" :spin="savingStartup" /></button></section><section class="settings-section"><h3>应用更新</h3><p class="setting-note">当前版本 {{ appVersion || '—' }}，更新由 GitHub Releases 提供。</p><p class="update-feedback" :class="`update-feedback-${updateCheckState}`">{{ updateCheckMessage || '点击图标检查更新' }}</p><button class="drawer-action" title="检查更新" :aria-label="updateButtonLabel" :disabled="checkingUpdate || installingUpdate" @click="checkUpdate()"><IconGlyph :name="checkingUpdate ? 'spinner' : 'sync'" :spin="checkingUpdate" /></button></section></aside></div></Transition>
 
-    <Transition name="modal"><div v-if="updatePrompt" class="update-backdrop" @click.self="closeUpdatePrompt"><section class="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title"><header class="update-dialog-head"><div class="update-mark" aria-hidden="true">↻</div><div><p class="eyebrow">DESK NOTE / UPDATE</p><h2 id="update-title">发现新版本 {{ updatePrompt.version }}</h2></div><button class="icon-button" title="关闭" aria-label="关闭" :disabled="installingUpdate" @click="closeUpdatePrompt"><IconGlyph name="close" /></button></header><p class="update-notes">{{ updatePrompt.notes || '本次更新包含稳定性和界面体验改进。' }}</p><div v-if="installingUpdate" class="update-progress"><div class="progress-track"><span :style="{ width: `${updateProgress}%` }"></span></div><small>{{ updateCheckMessage }}</small></div><footer class="update-dialog-actions"><button class="icon-action primary-button" title="立即安装" aria-label="立即安装" :disabled="installingUpdate" @click="installAvailableUpdate"><IconGlyph :name="installingUpdate ? 'spinner' : 'download'" :spin="installingUpdate" /></button></footer></section></div></Transition>
+    <Transition name="modal"><div v-if="updatePrompt" class="update-backdrop" @click.self="closeUpdatePrompt"><section class="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title"><header class="update-dialog-head"><div class="update-mark" aria-hidden="true"><svg class="energy-logo" viewBox="0 0 48 48"><defs><linearGradient id="updateCore" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4ed8d2"/><stop offset="1" stop-color="#7967ff"/></linearGradient></defs><circle cx="24" cy="24" r="21" fill="#0d1b2a"/><circle cx="24" cy="24" r="8" fill="url(#updateCore)"/><circle cx="21" cy="21" r="2.2" fill="#fff" opacity=".9"/></svg></div><div class="update-title-block"><h2 id="update-title">发现新版本 Desk Note v{{ updatePrompt.version }}</h2><p class="update-version-line">当前版本 v{{ appVersion || '—' }} → 最新版本 v{{ updatePrompt.version }}</p></div><button class="icon-button" title="关闭" aria-label="关闭" :disabled="installingUpdate" @click="closeUpdatePrompt"><IconGlyph name="close" /></button></header><div class="update-notes-scroll" @click="openReleaseLink"><div class="update-notes-body" v-html="releaseNotesHtml"></div></div><div v-if="installingUpdate" class="update-progress"><div class="progress-track"><span :style="{ width: `${updateProgress}%` }"></span></div><small>{{ updateCheckMessage }}</small></div><footer class="update-dialog-actions"><button class="update-skip" :disabled="installingUpdate" @click="skipUpdateVersion">跳过此版本</button><span class="action-spacer"></span><button class="secondary-button update-later" :disabled="installingUpdate" @click="remindLater">稍后提醒</button><button class="primary-button update-install" :disabled="installingUpdate" @click="installAvailableUpdate"><IconGlyph :name="installingUpdate ? 'spinner' : 'download'" :spin="installingUpdate" />{{ installingUpdate ? '更新中…' : '立即更新' }}</button></footer></section></div></Transition>
 
     <Transition name="modal"><div v-if="mobilePanelOpen && !isNoteWindow" class="mobile-backdrop" @click.self="mobilePanelOpen = false"><section class="mobile-dialog" role="dialog" aria-modal="true" aria-labelledby="mobile-title"><header class="mobile-dialog-head"><div><p class="eyebrow">DESK NOTE / MOBILE</p><h2 id="mobile-title">移动端访问</h2></div><button class="icon-button" title="关闭" aria-label="关闭" @click="mobilePanelOpen = false"><IconGlyph name="close" /></button></header><p class="mobile-intro">开启后在本机建立临时 HTTPS 隧道，手机扫码即可查看和编辑便签。地址每次开启都会变化，关闭应用自动断开。</p><div v-if="mobileAccess.url" class="mobile-connected"><div class="qr-frame"><img v-if="mobileQrDataUrl && !mobileQrFailed" :src="mobileQrDataUrl" alt="移动端访问二维码" @error="mobileQrFailed = true" /><span v-else class="qr-placeholder">{{ mobileQrFailed ? '二维码生成失败，请复制地址手动输入' : '二维码生成中…' }}</span></div><div class="mobile-link"><span class="mobile-live-dot"></span><strong>隧道已连接</strong><code>{{ mobileAccess.url }}</code><button class="mobile-copy" @click="copyMobileUrl">复制地址</button></div><p class="mobile-hint">用手机相机扫码打开。首次进入后在「仓库设置」填写 Gitee 目标与手机专用 Token 并同步。</p><button class="mobile-stop" @click="stopMobileAccess">关闭访问</button></div><div v-else-if="mobileConnecting" class="mobile-waiting" role="status" aria-live="polite"><span class="mobile-waiting-spinner" aria-hidden="true"></span><strong>正在建立隧道</strong><small>首次开启需要 5–10 秒，请勿关闭窗口…</small></div><div v-else class="mobile-start"><button class="mobile-primary" @click="startMobileAccess">开启移动端访问</button></div><p v-if="mobileError" class="mobile-error">{{ mobileError }}</p></section></div></Transition>
 

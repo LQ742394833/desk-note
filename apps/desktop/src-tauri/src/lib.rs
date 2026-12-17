@@ -413,6 +413,22 @@ fn close_note(app: AppHandle, task_id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 用系统默认浏览器打开外部链接。
+///
+/// 更新日志里的下载说明链接由远端发布清单提供，按不可信输入处理：
+/// 仅放行 http/https 协议，其余（file/ftp/javascript 等）一律拒绝，
+/// 防止更新内容把用户导向本地文件或其他协议处理器。
+#[tauri::command]
+fn open_external_link(app: AppHandle, url: String) -> Result<(), String> {
+    let parsed = url::Url::parse(&url).map_err(|_| "链接格式无效".to_string())?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("仅允许打开 http/https 链接".to_string());
+    }
+    app.shell()
+        .open(parsed.as_str(), None)
+        .map_err(|error| error.to_string())
+}
+
 fn chrono_day() -> String {
     // 使用操作系统本地时区，避免将 UTC 日期错误地当作工作日。
     chrono::Local::now().format("%Y-%m-%d").to_string()
@@ -691,6 +707,7 @@ pub fn run() {
             open_note,
             set_note_mode,
             close_note,
+            open_external_link,
             start_mobile_access,
             stop_mobile_access,
             mobile_access_status
